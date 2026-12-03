@@ -1,3 +1,4 @@
+name: aerospike-demo
 services:
   aerospike:
     image: aerospike/aerospike-server:8.2   # Community Edition

@@ -1,4 +1,4 @@
-# Seat holds on Aerospike
+# Aerospike ticket demo
 
 Pick a seat, hold it for a short time, then buy it. Unpaid holds free themselves.
 
