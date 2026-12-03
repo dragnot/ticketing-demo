@@ -39,6 +39,7 @@
   .seat.free:hover { background:#ffd9c9; }
   .seat.held { background:var(--held); } .seat.mine { background:var(--mine); }
   .seat.sold { background:var(--sold); color:var(--muted); }
+  .seat.owned { font-size:1.6em; line-height:1; }
   .status { position:relative; display:flex; align-items:center; gap:10px; min-height:40px; margin-top:auto; padding-top:10px; }
   .status p { margin:0 auto 0 0; font-size:1.15em; font-weight:600; font-variant-numeric:tabular-nums; }
   .status .buy { background:var(--mine); border-color:var(--mine); color:var(--night); }
@@ -79,7 +80,7 @@
 <script>
 const PRICES = { A: 180, B: 140, C: 95, D: 65 };
 const SAY = { "Seat is taken": "was just taken. Try another seat.", "Hold has expired": "is no longer on hold for you." };
-const buyers = { Ann: {}, Bob: {} };   // each: { hold, message, seats, ...page elements }
+const buyers = { Ann: { icon: "🎸" }, Bob: { icon: "🥁" } };   // each: { icon, hold, message, seats, ...page elements }
 let show = null, offline = false;
 
 function el(tag, props = {}, ...children) {
@@ -110,7 +111,7 @@ function build() {
     buyer.cancel = el("button", { textContent: "Cancel", onclick: () => act("cancel", name, buyer.hold) });
     buyer.buy = el("button", { className: "buy", onclick: () => act("buy", name, buyer.hold) });
     buyer.timer = el("div", { className: "timer" });
-    panel.append(el("h2", { textContent: name }), el("div", { className: "stage", textContent: "Static Coyote" }),
+    panel.append(el("h2", { textContent: `${name} ${buyer.icon}` }), el("div", { className: "stage", textContent: "Static Coyote" }),
       ...Object.values(rows), el("div", { className: "status" }, buyer.text, buyer.cancel, buyer.buy), buyer.timer);
     document.querySelector(".buyers").append(panel);
   }
@@ -123,7 +124,10 @@ function update() {
       const mine = same(buyer.hold, id) || (status === "held" && user === name);
       const seat = buyer.seats[label(id)];
       seat.className = `seat ${mine ? "mine" : status}`;
-      seat.setAttribute("aria-label", `${name}: seat ${label(id)}, ${mine ? "yours" : status}`);
+      const owner = status === "sold" && buyers[user];
+      seat.textContent = owner ? owner.icon : id.number;
+      seat.classList.toggle("owned", Boolean(owner));
+      seat.setAttribute("aria-label", `${name}: seat ${label(id)}, ${owner ? "sold to " + user : mine ? "yours" : status}`);
     }
     const hold = buyer.hold, left = hold ? Math.max(0, Math.ceil((hold.until - Date.now()) / 1000)) : 0;
     buyer.cancel.hidden = buyer.buy.hidden = !hold;
