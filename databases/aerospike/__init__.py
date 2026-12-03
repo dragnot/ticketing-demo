@@ -12,11 +12,13 @@ Error = AerospikeError
 
 # Shown on the page next to each action
 COMMANDS = {
-    "hold": ["insert seat if it's free, with an expiry (TTL)"],
-    "buy": ["update seat if hold_id matches, never expire",
-            "update event: map +1, list append, list trim"],
-    "cancel": ["delete seat if hold_id matches and it's not sold"],
-    "reset": ["delete all seats in one batch", "reset event totals"],
+    "hold": ["insert the seats in one batch, only if free, with an expiry (TTL)"],
+    "buy": ["update the seats if hold_id matches, never expire",
+            "update event once per order: revenue +, map put, list append"],
+    "cancel": ["delete the seats if hold_id matches and they're not sold"],
+    "refund": ["update event if the order exists: revenue -, map remove, list remove",
+               "delete the sold seats if hold_id matches"],
+    "reset": ["delete all seats in one batch", "reset the event record"],
 }
 
 

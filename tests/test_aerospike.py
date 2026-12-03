@@ -7,7 +7,8 @@ import pytest
 from aerospike_sdk.exceptions import TimeoutError
 from aerospike_sdk.sync import ClusterDefinition
 
-from booking.models import HoldLost, SeatId, SeatStatus, SeatTaken
+from booking.models import HoldLost, SeatStatus, SeatTaken
+from booking.service import BookingService
 from databases.aerospike.policies import BOOKING
 from databases.aerospike.repository import AerospikeEventRepository, AerospikeSeatRepository
 
@@ -19,19 +20,26 @@ def session():
 
 
 @pytest.fixture
-def seats(session):
-    return AerospikeSeatRepository(session)
+def booking(session):
+    """A new show for every test, removed afterwards."""
+    class TestShow(BookingService):
+        SHOW = f"test-{uuid4().hex[:8]}"
+        HOLD_SECONDS = 30
+
+    service = TestShow(AerospikeSeatRepository(session), AerospikeEventRepository(session))
+    yield service
+    service.reset()
+    session.delete(service._events._events.id(service.SHOW)).execute()
 
 
-@pytest.fixture
-def seat_id():
-    return SeatId(f"test-{uuid4().hex[:8]}", "A", 12)  # a new show for every test
+def status(booking, label):
+    return next(seat.status for seat in booking.seat_map() if seat.id.label == label)
 
 
-def test_only_one_of_50_buyers_gets_the_seat(seats, seat_id):
+def test_only_one_of_50_buyers_gets_the_seat(booking):
     def try_hold(n):
         try:
-            return seats.hold(seat_id, f"buyer{n}", 30)
+            return booking.hold(["A3"], f"buyer{n}")
         except SeatTaken:
             return None
 
@@ -40,65 +48,68 @@ def test_only_one_of_50_buyers_gets_the_seat(seats, seat_id):
     assert len([hold for hold in results if hold]) == 1
 
 
-def test_an_unpaid_hold_frees_the_seat(seats, seat_id):
-    ann = seats.hold(seat_id, "ann", 1)
+def test_two_seats_are_all_or_nothing(booking):
+    booking.hold(["A4"], "bob")
+    with pytest.raises(SeatTaken):
+        booking.hold(["A3", "A4"], "ann")
+    assert status(booking, "A3") == SeatStatus.FREE
+
+
+def test_an_unpaid_hold_frees_the_seats(booking):
+    booking.HOLD_SECONDS = 1
+    hold = booking.hold(["A3", "A4"], "ann")
     time.sleep(2.5)
-    assert seats.get(seat_id).status == SeatStatus.FREE
-    seats.hold(seat_id, "bob", 30)
+    assert status(booking, "A3") == status(booking, "A4") == SeatStatus.FREE
     with pytest.raises(HoldLost):
-        seats.buy(ann)
+        booking.buy(["A3", "A4"], "ann", hold.hold_id)
+    assert booking.stats().revenue == 0
 
 
-def test_a_sold_seat_never_expires_and_cannot_be_cancelled(seats, seat_id):
-    hold = seats.hold(seat_id, "ann", 1)
-    seats.buy(hold)
+def test_losing_one_seat_means_buying_neither(booking):
+    hold = booking.hold(["A3", "A4"], "ann")
+    booking.cancel(["A4"], "ann", hold.hold_id)
+    with pytest.raises(HoldLost):
+        booking.buy(["A3", "A4"], "ann", hold.hold_id)
+    assert status(booking, "A3") == SeatStatus.FREE
+
+
+def test_a_repeated_buy_or_refund_counts_once(booking):
+    order = (["A3", "B4"], "ann", booking.hold(["A3", "B4"], "ann").hold_id)
+    booking.buy(*order)
+    booking.buy(*order)
+    assert booking.stats().revenue == 320
+    booking.refund(*order)
+    booking.refund(*order)
+    assert booking.stats().revenue == 0 and booking.stats().recent == []
+    assert status(booking, "A3") == SeatStatus.FREE
+
+
+def test_an_order_cannot_be_refunded_for_other_seats(booking):
+    hold = booking.hold(["D1"], "ann")
+    booking.buy(["D1"], "ann", hold.hold_id)
+    booking.refund(["A1", "A2"], "ann", hold.hold_id)
+    assert booking.stats().revenue == 65
+
+
+def test_a_sold_seat_never_expires_and_cancel_does_not_free_it(booking):
+    booking.HOLD_SECONDS = 1
+    hold = booking.hold(["A3"], "ann")
+    booking.buy(["A3"], "ann", hold.hold_id)
     time.sleep(2.5)
-    with pytest.raises(HoldLost):
-        seats.cancel(hold)
-    assert seats.get(seat_id).status == SeatStatus.SOLD
+    booking.cancel(["A3"], "ann", hold.hold_id)
+    assert status(booking, "A3") == SeatStatus.SOLD
 
 
-def test_cancel_frees_the_seat(seats, seat_id):
-    seats.cancel(seats.hold(seat_id, "ann", 30))
-    assert seats.get(seat_id).status == SeatStatus.FREE
-
-
-def test_seat_map_shows_free_and_held_seats(seats, seat_id):
-    free = SeatId(seat_id.show, "A", 13)
-    seats.hold(seat_id, "ann", 30)
-    assert [s.status for s in seats.get_many([free, seat_id])] == [SeatStatus.FREE, SeatStatus.HELD]
-
-
-def test_ann_keeps_her_seat_when_the_reply_is_lost(seats, seat_id, session, monkeypatch):
+def test_ann_keeps_her_seats_when_the_reply_is_lost(booking, session, monkeypatch):
     """The write reaches Aerospike, but the client only sees a timeout."""
-    real_insert = session.insert
+    import databases.aerospike.repository as repository
+    real_run = repository.run
 
-    class LostReply:
-        def __init__(self, builder):
-            self.builder = builder
+    def lose_the_first_reply(command):
+        monkeypatch.setattr(repository, "run", real_run)
+        real_run(command)
+        raise TimeoutError("reply lost", in_doubt=True)
 
-        def put(self, bins):
-            self.builder = self.builder.put(bins)
-            return self
-
-        def expire_record_after_seconds(self, seconds):
-            self.builder = self.builder.expire_record_after_seconds(seconds)
-            return self
-
-        def execute(self):
-            self.builder.execute()
-            raise TimeoutError("reply lost", in_doubt=True)
-
-    monkeypatch.setattr(type(session), "insert", lambda self, key: LostReply(real_insert(key)))
-    hold = seats.hold(seat_id, "ann", 30)
-    assert seats.get(seat_id).hold_id == hold.hold_id
-
-
-def test_sales_update_the_map_and_keep_the_last_10(session, seat_id):
-    events = AerospikeEventRepository(session)
-    events.create(seat_id.show, ["A", "B"])
-    for number in range(1, 13):
-        events.record_sale(SeatId(seat_id.show, "A", number))
-    stats = events.stats(seat_id.show)
-    assert stats.sold == {"A": 12, "B": 0}
-    assert stats.recent == [f"A{n}" for n in range(3, 13)]
+    monkeypatch.setattr(repository, "run", lose_the_first_reply)
+    booking.hold(["A3", "A4"], "ann")
+    assert status(booking, "A3") == status(booking, "A4") == SeatStatus.HELD

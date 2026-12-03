@@ -15,8 +15,7 @@ app = FastAPI()
 
 
 class SeatRequest(BaseModel):
-    section: str
-    number: int
+    seats: list[str]
     user: str
     hold_id: str = ""
 
@@ -51,22 +50,27 @@ def show():
     # hold_id stays private: whoever has it can buy the seat
     seats = [{"id": s.id, "status": s.status, "user": s.user} for s in booking.seat_map()]
     return {"database": database.NAME, "seats": seats, "stats": booking.stats(),
-            "hold_seconds": booking.HOLD_SECONDS}
+            "hold_seconds": booking.HOLD_SECONDS, "max_seats": booking.MAX_SEATS, "prices": booking.PRICES}
 
 
 @app.post("/api/hold")
 def hold(r: SeatRequest):
-    return run("hold", lambda: app.state.booking.hold(r.section, r.number, r.user))
+    return run("hold", lambda: app.state.booking.hold(r.seats, r.user))
 
 
 @app.post("/api/buy")
 def buy(r: SeatRequest):
-    return run("buy", lambda: app.state.booking.buy(r.section, r.number, r.user, r.hold_id))
+    return run("buy", lambda: app.state.booking.buy(r.seats, r.user, r.hold_id))
 
 
 @app.post("/api/cancel")
 def cancel(r: SeatRequest):
-    return run("cancel", lambda: app.state.booking.cancel(r.section, r.number, r.user, r.hold_id))
+    return run("cancel", lambda: app.state.booking.cancel(r.seats, r.user, r.hold_id))
+
+
+@app.post("/api/refund")
+def refund(r: SeatRequest):
+    return run("refund", lambda: app.state.booking.refund(r.seats, r.user, r.hold_id))
 
 
 @app.post("/api/reset")

@@ -5,43 +5,57 @@ from booking.repositories import EventRepository, SeatRepository
 
 class BookingService:
     SHOW = "show1"
-    SECTIONS = ["A", "B", "C", "D"]
+    PRICES = {"A": 180, "B": 140, "C": 95, "D": 65}
     SEATS_PER_SECTION = 8
+    MAX_SEATS = 2
     HOLD_SECONDS = 20
 
     def __init__(self, seats: SeatRepository, events: EventRepository):
         self._seats = seats
         self._events = events
-        self._layout = [SeatId(self.SHOW, section, number)
-                        for section in self.SECTIONS
-                        for number in range(1, self.SEATS_PER_SECTION + 1)]
+        layout = [SeatId(self.SHOW, section, number)
+                  for section in self.PRICES
+                  for number in range(1, self.SEATS_PER_SECTION + 1)]
+        self._layout = {seat_id.label: seat_id for seat_id in layout}
         if not events.exists(self.SHOW):
-            events.create(self.SHOW, self.SECTIONS)
+            events.create(self.SHOW)
 
-    def hold(self, section: str, number: int, user: str) -> Hold:
-        return self._seats.hold(self._seat_id(section, number), user, self.HOLD_SECONDS)
+    def hold(self, labels: list[str], user: str) -> Hold:
+        return self._seats.hold(self._find(labels), user, self.HOLD_SECONDS)
 
-    def buy(self, section: str, number: int, user: str, hold_id: str) -> None:
-        """The seat is the source of truth, so it's sold first. The totals follow."""
-        seat_id = self._seat_id(section, number)
-        self._seats.buy(Hold(seat_id, user, hold_id))
-        self._events.record_sale(seat_id)
+    def buy(self, labels: list[str], user: str, hold_id: str) -> None:
+        """Seats first, then the money. Both steps are safe to repeat."""
+        order = self._order(labels, user, hold_id)
+        self._seats.buy(order)
+        self._events.add_order(order, self._total(order))
 
-    def cancel(self, section: str, number: int, user: str, hold_id: str) -> None:
-        self._seats.cancel(Hold(self._seat_id(section, number), user, hold_id))
+    def cancel(self, labels: list[str], user: str, hold_id: str) -> None:
+        self._seats.cancel(self._order(labels, user, hold_id))
+
+    def refund(self, labels: list[str], user: str, hold_id: str) -> None:
+        """Money first, then the seats, so nobody can rebuy a seat that's still in the totals."""
+        order = self._order(labels, user, hold_id)
+        self._events.remove_order(order, self._total(order))
+        self._seats.refund(order)
 
     def seat_map(self) -> list[Seat]:
-        return self._seats.get_many(self._layout)
+        return self._seats.get_many(list(self._layout.values()))
 
     def stats(self) -> EventStats:
         return self._events.stats(self.SHOW)
 
     def reset(self) -> None:
-        self._seats.clear(self._layout)
-        self._events.create(self.SHOW, self.SECTIONS)
+        self._seats.clear(list(self._layout.values()))
+        self._events.create(self.SHOW)
 
-    def _seat_id(self, section: str, number: int) -> SeatId:
-        seat_id = SeatId(self.SHOW, section, number)
-        if seat_id not in self._layout:
-            raise ValueError(f"No such seat: {seat_id}")
-        return seat_id
+    def _find(self, labels: list[str]) -> list[SeatId]:
+        labels = sorted(set(labels))
+        if not 1 <= len(labels) <= self.MAX_SEATS or not all(label in self._layout for label in labels):
+            raise ValueError(f"Choose 1 to {self.MAX_SEATS} seats")
+        return [self._layout[label] for label in labels]
+
+    def _order(self, labels: list[str], user: str, hold_id: str) -> Hold:
+        return Hold(tuple(self._find(labels)), user, hold_id)
+
+    def _total(self, order: Hold) -> int:
+        return sum(self.PRICES[seat_id.section] for seat_id in order.seat_ids)

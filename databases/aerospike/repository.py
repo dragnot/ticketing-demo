@@ -11,6 +11,12 @@ from booking.repositories import EventRepository, SeatRepository
 NAMESPACE = "test"
 
 
+def run(command) -> None:
+    """Send a command and raise the first error from any of its records."""
+    for row in command.execute():
+        row.or_raise()
+
+
 class AerospikeSeatRepository(SeatRepository):
     """One record per held or sold seat. A free seat has no record."""
 
@@ -18,59 +24,63 @@ class AerospikeSeatRepository(SeatRepository):
         self._session = session
         self._seats = DataSet.of(NAMESPACE, "seats")
 
-    def hold(self, seat_id: SeatId, user: str, seconds: int) -> Hold:
-        """Claim a seat. Aerospike deletes the record if it isn't bought in time."""
-        hold = Hold(seat_id, user, uuid4().hex)
+    def hold(self, seat_ids: list[SeatId], user: str, seconds: int) -> Hold:
+        """Claim every seat or none. Unpaid seats free themselves when they expire."""
+        hold = Hold(tuple(seat_ids), user, uuid4().hex)
         bins = {"status": SeatStatus.HELD.value, "user": user, "hold_id": hold.hold_id}
         try:
-            # insert = create only, so exactly one buyer can win
-            (self._session.insert(self._key(seat_id))
+            # insert = create only, so exactly one buyer can win each seat
+            run(self._session.insert(self._keys(seat_ids))
                 .put(bins)
-                .expire_record_after_seconds(seconds)
-                .execute())
+                .expire_record_after_seconds(seconds))
         except RecordExistsError:
-            raise SeatTaken(str(seat_id))
-        except AerospikeError as error:
-            # in_doubt = the reply was lost, so the write may have worked. Read it back.
-            if not error.in_doubt or self.get(seat_id).hold_id != hold.hold_id:
+            self.cancel(hold)  # we may have got one of the two: give it back
+            raise SeatTaken(hold.label)
+        except AerospikeError:
+            # The reply was lost, so the write may have worked. Read the seats back.
+            if any(seat.hold_id != hold.hold_id for seat in self.get_many(seat_ids)):
+                self.cancel(hold)
                 raise
         return hold
 
     def buy(self, hold: Hold) -> None:
         """Turn a hold into a sale. Safe to repeat: the result is the same."""
         try:
-            (self._session.update(self._key(hold.seat_id))
+            run(self._session.update(self._keys(hold.seat_ids))
                 .bin("status").set_to(SeatStatus.SOLD.value)
                 .where(f"$.hold_id == '{hold.hold_id}'")
-                .never_expire()
-                .fail_on_filtered_out()
-                .execute())
+                .never_expire())
         except (FilteredOutError, RecordNotFoundError):
-            raise HoldLost(str(hold.seat_id))
+            self.refund(hold)  # one seat expired: don't sell only the other
+            raise HoldLost(hold.label)
 
     def cancel(self, hold: Hold) -> None:
-        """Free a held seat. A sold seat can't be cancelled."""
-        try:
-            (self._session.delete(self._key(hold.seat_id))
-                .where(f"$.hold_id == '{hold.hold_id}' and $.status == '{SeatStatus.HELD.value}'")
-                .fail_on_filtered_out()
-                .execute())
-        except (FilteredOutError, RecordNotFoundError):
-            raise HoldLost(str(hold.seat_id))
+        """Free held seats. Never touches a sold seat."""
+        self._release(hold, SeatStatus.HELD)
+
+    def refund(self, order: Hold) -> None:
+        """Free the sold seats of one order."""
+        self._release(order, SeatStatus.SOLD)
 
     def clear(self, seat_ids: list[SeatId]) -> None:
         """Free every seat, to restart the demo."""
-        self._session.delete([self._key(seat_id) for seat_id in seat_ids]).execute()
+        self._session.delete(self._keys(seat_ids)).execute()
 
     def get_many(self, seat_ids: list[SeatId]) -> list[Seat]:
         """Read the whole seat map in one batch."""
-        keys = [self._key(seat_id) for seat_id in seat_ids]
         found = {row.key.value: row.record_or_raise().bins
-                 for row in self._session.query(*keys).execute()}
+                 for row in self._session.query(*self._keys(seat_ids)).execute()}
         return [self._to_seat(seat_id, found.get(str(seat_id))) for seat_id in seat_ids]
 
-    def _key(self, seat_id: SeatId):
-        return self._seats.id(str(seat_id))
+    def _release(self, hold: Hold, status: SeatStatus) -> None:
+        try:
+            run(self._session.delete(self._keys(hold.seat_ids))
+                .where(f"$.hold_id == '{hold.hold_id}' and $.status == '{status.value}'"))
+        except (FilteredOutError, RecordNotFoundError):
+            pass  # already free, or someone else's
+
+    def _keys(self, seat_ids):
+        return [self._seats.id(str(seat_id)) for seat_id in seat_ids]
 
     @staticmethod
     def _to_seat(seat_id: SeatId, bins: dict | None) -> Seat:
@@ -80,7 +90,7 @@ class AerospikeSeatRepository(SeatRepository):
 
 
 class AerospikeEventRepository(EventRepository):
-    """One record per show: a map of sales per section and a list of recent sales."""
+    """One record per show: revenue (integer), orders (map) and recent sales (list)."""
 
     RECENT_LIMIT = 10
 
@@ -88,22 +98,36 @@ class AerospikeEventRepository(EventRepository):
         self._session = session
         self._events = DataSet.of(NAMESPACE, "events")
 
-    def create(self, show: str, sections: list[str]) -> None:
-        bins = {"sold": {section: 0 for section in sections}, "recent": []}
+    def create(self, show: str) -> None:
+        bins = {"revenue": 0, "orders": {}, "recent": []}
         self._session.upsert(self._events.id(show)).put(bins).execute()
 
     def exists(self, show: str) -> bool:
         return any(row.is_ok for row in self._session.query(self._events.id(show)).execute())
 
-    def record_sale(self, seat_id: SeatId) -> None:
-        """Three changes to one record, in one atomic command."""
-        (self._session.update(self._events.id(seat_id.show))
-            .bin("sold").on_map_key(seat_id.section).add(1)
-            .bin("recent").list_append(f"{seat_id.section}{seat_id.number}")
+    def add_order(self, order: Hold, total: int) -> None:
+        """One atomic command. The filter skips an order that's already counted."""
+        (self._session.update(self._key(order))
+            .bin("revenue").add(total)
+            .bin("orders").on_map_key(order.hold_id).set_to(order.label)
+            .bin("recent").list_append(order.label)
             .bin("recent").list_trim(-self.RECENT_LIMIT, self.RECENT_LIMIT)
+            .where(f"not($.orders.'{order.hold_id}'.exists())")
+            .execute())
+
+    def remove_order(self, order: Hold, total: int) -> None:
+        """The reverse. The filter skips an order that's already refunded."""
+        (self._session.update(self._key(order))
+            .bin("revenue").add(-total)
+            .bin("orders").on_map_key(order.hold_id).remove()
+            .bin("recent").on_list_value(order.label).remove()
+            .where(f"$.orders.'{order.hold_id}' == '{order.label}'")
             .execute())
 
     def stats(self, show: str) -> EventStats:
         row = self._session.query(self._events.id(show)).execute().first_or_raise()
         bins = row.record_or_raise().bins
-        return EventStats(bins["sold"], bins["recent"])
+        return EventStats(bins["revenue"], bins["orders"], bins["recent"])
+
+    def _key(self, order: Hold):
+        return self._events.id(order.seat_ids[0].show)

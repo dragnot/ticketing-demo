@@ -37,6 +37,7 @@
   .row { position:relative; display:grid; grid-template-columns:var(--price) repeat(8,var(--w)) var(--price); gap:8px; justify-content:center; align-items:center; margin-bottom:8px; color:var(--muted); }
   .seat { width:var(--w); height:var(--h); padding:0; border:0; border-radius:10px 10px 5px 5px; background:var(--free); color:var(--night); font-weight:700; }
   .seat.free:hover { background:#ffd9c9; }
+  .seat.picked { box-shadow:0 0 0 3px var(--panel), 0 0 0 6px var(--mine); }
   .seat.held { background:var(--held); } .seat.mine { background:var(--mine); }
   .seat.sold { background:var(--sold); color:var(--muted); }
   .seat.owned { font-size:1.6em; line-height:1; }
@@ -54,6 +55,7 @@
   #log .no { color:var(--held); }
   code { display:block; color:var(--muted); font:14px/1.5 ui-monospace,Menlo,monospace; overflow-wrap:anywhere; }
   #stats code { border-top:1px solid var(--line); padding:7px 0; } #stats b { color:var(--text); }
+  #stats strong { display:block; font:800 52px/1 var(--poster); color:var(--held); margin:2px 0 4px; }
   @media (max-width:1050px) { .behind { grid-template-columns:1fr; } header { flex-wrap:wrap; } .legend { margin-left:0; } }
   @media (max-width:1000px) { .buyers { grid-template-columns:minmax(0,1fr); } }
   @media (max-width:560px) { header,.buyers,.behind { padding-left:14px; padding-right:14px; } .buyer { padding:14px 10px 16px; } .legend { flex-wrap:wrap; }
@@ -78,10 +80,13 @@
   </div>
 </main>
 <script>
-const PRICES = { A: 180, B: 140, C: 95, D: 65 };
-const SAY = { "Seat is taken": "was just taken. Try another seat.", "Hold has expired": "is no longer on hold for you." };
-const buyers = { Ann: { icon: "🎸" }, Bob: { icon: "🥁" } };   // each: { icon, hold, message, seats, ...page elements }
+const SAY = { "Seat is taken": "Someone beat you to it. Try other seats.", "Hold has expired": "Your hold ran out. You weren't charged." };
+const DONE = { hold: "held", buy: "bought", cancel: "released", refund: "cancelled" };
+const buyers = { Ann: { icon: "🎸" }, Bob: { icon: "🥁" } };   // each: picked seats, current hold, paid orders, selected order
 let show = null, offline = false;
+
+const saved = JSON.parse(sessionStorage.getItem("buyers") || "{}");   // survives a page refresh
+for (const [name, buyer] of Object.entries(buyers)) Object.assign(buyer, { picked: [], hold: null, orders: [], order: null, message: "" }, saved[name]);
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -89,7 +94,8 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 const label = id => id.section + id.number;
-const same = (hold, id) => Boolean(hold) && label(hold) === label(id);
+const names = seats => seats.join(" and ");
+const price = seats => "$" + seats.reduce((sum, seat) => sum + show.prices[seat[0]], 0);
 
 // Built once, then updated in place, so a refresh never swallows a click.
 function build() {
@@ -101,47 +107,66 @@ function build() {
       [210, 260, 340, 390].map((x, i) => `<polygon points="${x},0 ${x - 190 + i * 70},340 ${x - 60 + i * 70},340"/>`).join("")}</svg>`;
     buyer.seats = {};
     for (const { id } of show.seats) {
-      rows[id.section] ??= el("div", { className: "row" }, el("span", { textContent: `${id.section}  $${PRICES[id.section]}` }));
-      const seat = el("button", { textContent: id.number, onclick: () => pick(name, id) });
+      rows[id.section] ??= el("div", { className: "row" }, el("span", { textContent: `${id.section}  $${show.prices[id.section]}` }));
+      const seat = el("button", { onclick: () => pick(name, label(id)) });
       seat.style.translate = `0 calc(var(--bend) * ${-((id.number - 4.5) ** 2).toFixed(1)})`;   // curve the rows around the stage
       rows[id.section].append(buyer.seats[label(id)] = seat);
     }
     for (const row of Object.values(rows)) row.append(el("span"));
     buyer.text = el("p");
     buyer.text.setAttribute("role", "status");
-    buyer.cancel = el("button", { textContent: "Cancel", onclick: () => act("cancel", name, buyer.hold) });
-    buyer.buy = el("button", { className: "buy", onclick: () => act("buy", name, buyer.hold) });
+    buyer.no = el("button", { className: "no" });
+    buyer.yes = el("button", { className: "buy" });
     buyer.timer = el("div", { className: "timer" });
     panel.append(el("h2", { textContent: `${name} ${buyer.icon}` }), el("div", { className: "stage", textContent: "Static Coyote" }),
-      ...Object.values(rows), el("div", { className: "status" }, buyer.text, buyer.cancel, buyer.buy), buyer.timer);
+      ...Object.values(rows), el("div", { className: "status" }, buyer.text, buyer.no, buyer.yes), buyer.timer);
     document.querySelector(".buyers").append(panel);
   }
+}
+
+function button(node, text, onclick) {
+  node.hidden = !text;
+  node.textContent = text;
+  node.onclick = onclick;
 }
 
 function update() {
   if (!show) return;
   for (const [name, buyer] of Object.entries(buyers)) {
+    const { hold, order, picked } = buyer;
     for (const { id, status, user } of show.seats) {
-      const mine = same(buyer.hold, id) || (status === "held" && user === name);
-      const seat = buyer.seats[label(id)];
-      seat.className = `seat ${mine ? "mine" : status}`;
-      const owner = status === "sold" && buyers[user];
+      const key = label(id), seat = buyer.seats[key], owner = status === "sold" && buyers[user];
+      const mine = status !== "sold" && Boolean(hold?.seats.includes(key));
       seat.textContent = owner ? owner.icon : id.number;
-      seat.classList.toggle("owned", Boolean(owner));
-      seat.setAttribute("aria-label", `${name}: seat ${label(id)}, ${owner ? "sold to " + user : mine ? "yours" : status}`);
+      seat.className = `seat ${mine ? "mine" : status}${owner ? " owned" : ""}${picked.includes(key) || order?.seats.includes(key) ? " picked" : ""}`;
+      seat.setAttribute("aria-label", `${name}: seat ${key}, ${owner ? "sold to " + user : mine ? "yours" : status}`);
     }
-    const hold = buyer.hold, left = hold ? Math.max(0, Math.ceil((hold.until - Date.now()) / 1000)) : 0;
-    buyer.cancel.hidden = buyer.buy.hidden = !hold;
-    if (hold) buyer.buy.textContent = `Buy for $${PRICES[hold.section]}`;
-    buyer.text.textContent = offline ? "Can't reach the box office. Trying again."
-      : hold ? (buyer.message || `${label(hold)} is yours for ${left}s`) : buyer.message || "Pick a seat";
+    const left = hold ? Math.max(0, Math.ceil((hold.until - Date.now()) / 1000)) : 0;
+    let text = "Pick 1 or 2 seats";
+    button(buyer.no, ""); button(buyer.yes, "");
+    if (hold) {
+      text = `${names(hold.seats)} held for ${left}s`;
+      button(buyer.no, "Let go", () => act("cancel", name, hold));
+      button(buyer.yes, `Buy for ${price(hold.seats)}`, () => act("buy", name, hold));
+    } else if (picked.length) {
+      text = `${names(picked)}, ${price(picked)}`;
+      button(buyer.yes, `Hold ${picked.length === 1 ? "seat" : picked.length + " seats"}`, () => act("hold", name, { seats: picked }));
+    } else if (order) {
+      text = `You have ${names(order.seats)}`;
+      button(buyer.no, "Cancel order", () => act("refund", name, order));
+    }
+    buyer.text.textContent = offline ? "Can't reach the box office. Trying again." : buyer.message || text;
     buyer.timer.style.transition = left === show.hold_seconds ? "none" : "";
     buyer.timer.style.width = hold ? `${left / show.hold_seconds * 100}%` : "0";
   }
-  const { sold, recent } = show.stats;
+  const { revenue, orders, recent } = show.stats;
+  const short = Object.fromEntries(Object.entries(orders).slice(-4).map(([id, seats]) => [id.slice(0, 4), seats]));
   document.getElementById("stats").replaceChildren(
-    el("code", {}, el("b", { textContent: "sold, a map: " }), JSON.stringify(sold)),
+    el("code", {}, el("b", { textContent: "revenue, an integer" }), el("strong", { textContent: "$" + revenue.toLocaleString("en-US") })),
+    el("code", {}, el("b", { textContent: "orders, a map: " }), JSON.stringify(short)),
     el("code", {}, el("b", { textContent: "recent, a list: " }), JSON.stringify(recent)));
+  sessionStorage.setItem("buyers", JSON.stringify(Object.fromEntries(
+    Object.entries(buyers).map(([name, { hold, orders }]) => [name, { hold, orders }]))));
 }
 
 async function refresh() {
@@ -153,50 +178,74 @@ async function refresh() {
     offline = false;
   } catch { offline = true; }
   if (show && !buyers.Ann.seats) build();
-  for (const [name, buyer] of Object.entries(buyers)) {
-    if (!buyer.hold || offline || buyer.hold.since >= started) continue;
-    if (show.seats.find(seat => same(buyer.hold, seat.id)).user !== name) {
-      buyer.message = `Time's up. ${label(buyer.hold)} is back on sale.`;
+  if (!offline) for (const [name, buyer] of Object.entries(buyers)) {
+    const has = (item, status) => item.since >= started || item.seats.every(key =>
+      show.seats.some(seat => label(seat.id) === key && seat.user === name && (!status || seat.status === status)));
+    if (buyer.hold && !has(buyer.hold)) {
+      say(buyer, `Time's up. ${names(buyer.hold.seats)} back on sale.`);
       buyer.hold = null;
     }
+    buyer.orders = buyer.orders.filter(order => has(order, "sold"));
+    if (!buyer.orders.includes(buyer.order)) buyer.order = null;
   }
   update();
 }
 
-async function act(action, name, seat) {
+function say(buyer, message) {
+  buyer.message = message;
+  clearTimeout(buyer.quiet);
+  buyer.quiet = setTimeout(() => { buyer.message = ""; update(); }, 3000);
+}
+
+async function act(action, name, item) {
+  const buyer = buyers[name];
   let body;
   try {
     const response = await fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(seat ? { section: seat.section, number: seat.number, user: name, hold_id: seat.hold_id || "" } : {}) });
+      body: JSON.stringify(item ? { seats: item.seats, user: name, hold_id: item.hold_id || "" } : {}) });
     body = await response.json();
   } catch { offline = true; return update(); }
-  const ok = body.result === "OK", buyer = buyers[name], seatName = seat ? label(seat) : "";
+  const ok = body.result === "OK";
   if (buyer) {
-    buyer.message = ok ? "" : SAY[body.result] ? `${seatName} ${SAY[body.result]}` : body.result;
-    if (ok && action === "hold") buyer.hold = { ...seat, hold_id: body.hold_id, since: Date.now(), until: Date.now() + show.hold_seconds * 1000 };
-    if (ok && action !== "hold") buyer.hold = null;
-    if (ok && action === "buy") buyer.message = `You got ${seatName}. See you at the show!`;
+    const now = Date.now();
+    if (!ok) say(buyer, SAY[body.result] || body.result);
+    else if (action === "hold") buyer.message = "", buyer.hold = { seats: [...item.seats], hold_id: body.hold_id, since: now, until: now + show.hold_seconds * 1000 };
+    else if (action === "buy") {
+      buyer.order = { seats: item.seats, hold_id: item.hold_id, since: now };
+      buyer.orders.push(buyer.order);
+      say(buyer, `You got ${names(item.seats)}. See you at the show!`);
+    } else if (action === "refund") {
+      buyer.orders = buyer.orders.filter(order => order !== item);
+      buyer.order = null;
+      say(buyer, `Order cancelled. ${price(item.seats)} refunded.`);
+    }
+    if (action === "hold") buyer.picked = [];
+    if (action !== "hold" && (ok || body.result === "Hold has expired")) buyer.hold = null;
   }
-  const log = document.getElementById("log");
+  const log = document.getElementById("log"), what = item ? `${name} ${ok ? DONE[action] : "wanted"} ${names(item.seats)}` : "Demo reset";
   log.prepend(el("li", {},
-    el("span", { className: ok ? "" : "no", textContent: `${name || "Demo"}: ${action} ${seatName}${ok ? "" : ", " + body.result.toLowerCase()}` }),
+    el("span", { className: ok ? "" : "no", textContent: what + (ok ? "" : ", " + body.result.toLowerCase()) }),
     el("div", {}, ...body.commands.map(command => el("code", { textContent: command }))),
     el("span", { textContent: `${body.ms} ms` })));
-  while (log.children.length > 5) log.lastChild.remove();
+  while (log.children.length > 4) log.lastChild.remove();
   refresh();
 }
 
-function pick(name, id) {
-  const buyer = buyers[name];
-  if (!buyer.hold) return act("hold", name, id);
-  if (same(buyer.hold, id)) return;
-  buyer.message = `Buy or cancel ${label(buyer.hold)} first`;
+function pick(name, key) {
+  const buyer = buyers[name], { picked, hold, orders } = buyer;
+  const order = orders.find(order => order.seats.includes(key));
+  buyer.message = "";
+  if (hold) say(buyer, `Buy or let go of ${names(hold.seats)} first`);
+  else if (order) { buyer.order = order; buyer.picked = []; }
+  else if (show.seats.find(seat => label(seat.id) === key).status === "sold") say(buyer, `${key} is sold`);
+  else if (picked.includes(key)) buyer.picked = picked.filter(other => other !== key);
+  else if (picked.length === show.max_seats) say(buyer, `Up to ${show.max_seats} seats per order`);
+  else buyer.picked = [...picked, key].sort();
   update();
-  setTimeout(() => { if (buyer.hold) { buyer.message = ""; update(); } }, 2000);
 }
 
 document.getElementById("reset").onclick = () => {
-  for (const buyer of Object.values(buyers)) buyer.hold = buyer.message = null;
+  for (const buyer of Object.values(buyers)) Object.assign(buyer, { picked: [], hold: null, orders: [], order: null, message: "" });
   act("reset");
 };
 refresh();
