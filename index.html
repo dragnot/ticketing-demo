@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seat holds on Aerospike</title>
+<style>
+  :root { --ink:#16202b; --muted:#5a6877; --line:#d3dae1; --bg:#eef1f4; --panel:#fff;
+          --held:#f2b134; --sold:#16202b; --free:#1b7f5c; --bad:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:24px; padding:16px 28px; }
+  h1 { font-size:22px; margin:0; } h2 { font-size:18px; margin:0; }
+  .legend { display:flex; gap:18px; color:var(--muted); margin-left:auto; }
+  .legend span { display:flex; align-items:center; gap:7px; }
+  .legend i { width:16px; height:16px; border-radius:5px 5px 3px 3px; border:2px solid var(--free); }
+  .legend .held { background:var(--held); border-color:var(--held); }
+  .legend .sold { background:var(--sold); border-color:var(--sold); }
+  main { display:grid; grid-template-columns:1fr 1fr 380px; gap:18px; padding:0 28px 28px; align-items:start; }
+  section { background:var(--panel); border-radius:12px; padding:18px 20px; min-width:0; }
+  button { font:inherit; cursor:pointer; border-radius:8px; border:1px solid var(--line); background:#fff; color:var(--ink); padding:7px 16px; }
+  button:focus-visible { outline:3px solid #2f6fd6; outline-offset:2px; }
+  .stage { margin:14px 0 18px; padding:5px; text-align:center; color:var(--muted); background:var(--bg); border-radius:4px 4px 40px 40px; }
+  .row { display:grid; grid-template-columns:22px repeat(8,1fr); gap:7px; align-items:center; margin-bottom:9px; color:var(--muted); }
+  .seat { aspect-ratio:1; padding:0; min-width:0; border:2px solid var(--free); color:var(--free); border-radius:10px 10px 5px 5px; font-weight:600; }
+  .seat:hover { background:#e3f2ec; }
+  .seat.held { background:var(--held); border-color:var(--held); color:var(--ink); }
+  .seat.mine { box-shadow:0 0 0 3px #fff, 0 0 0 5px var(--ink); }
+  .seat.sold { background:var(--sold); border-color:var(--sold); color:#fff; }
+  .status { min-height:44px; margin-top:16px; display:flex; align-items:center; gap:10px; }
+  .status b { margin-right:auto; font-variant-numeric:tabular-nums; }
+  .status .buy { background:var(--free); border-color:var(--free); color:#fff; }
+  .bad { color:var(--bad); }
+  .data { margin:8px 0 20px; font:14px/1.5 ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
+  .data div { margin-top:6px; } .data em { color:var(--muted); font-style:normal; }
+  ol { list-style:none; margin:8px 0 0; padding:0; }
+  ol li { padding:9px 0; border-top:1px solid var(--line); font-size:14px; }
+  ol .top { display:flex; justify-content:space-between; gap:10px; font-weight:600; }
+  ol code { display:block; color:var(--muted); font:13px/1.45 ui-monospace, Menlo, monospace; }
+  @media (max-width:1100px) { main { grid-template-columns:1fr 1fr; } .side { grid-column:1/-1; } }
+  @media (max-width:700px) { main { grid-template-columns:1fr; } header { flex-wrap:wrap; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pick your seat</h1>
+  <div class="legend"><span><i></i>Free</span><span><i class="held"></i>Held</span><span><i class="sold"></i>Sold</span></div>
+  <button id="reset">Reset</button>
+</header>
+<main>
+  <section data-buyer="Ann"></section>
+  <section data-buyer="Bob"></section>
+  <section class="side">
+    <h2>Event record</h2>
+    <div class="data" id="stats"></div>
+    <h2>Aerospike commands</h2>
+    <ol id="log"></ol>
+  </section>
+</main>
+<script>
+const buyers = { Ann: {}, Bob: {} };   // each: { hold, message }
+let show = null, offline = false;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+const same = (hold, id) => hold && hold.section === id.section && hold.number === id.number;
+
+async function refresh() {
+  const started = Date.now();
+  try {
+    const response = await fetch("/api/show");
+    if (!response.ok) throw new Error();
+    show = await response.json();
+    offline = false;
+  } catch { offline = true; }
+  for (const [name, buyer] of Object.entries(buyers)) {
+    if (!buyer.hold || offline || buyer.hold.since >= started) continue;
+    const seat = show.seats.find(s => same(buyer.hold, s.id));
+    if (seat.user !== name) {
+      buyer.message = `${seat.id.section}${seat.id.number} wasn't paid for in time`;
+      buyer.hold = null;
+    }
+  }
+  render();
+}
+
+async function act(action, name, seat) {
+  const buyer = buyers[name], label = seat ? seat.section + seat.number : "";
+  let body;
+  try {
+    const response = await fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(seat ? { section: seat.section, number: seat.number, user: name, hold_id: seat.hold_id || "" } : {}) });
+    body = await response.json();
+  } catch { offline = true; return render(); }
+  const ok = body.result === "OK";
+  if (buyer) {
+    buyer.message = ok ? "" : `${label}: ${body.result}`;
+    buyer.bad = !ok;
+    if (ok && action === "hold") buyer.hold = { ...seat, hold_id: body.hold_id, since: Date.now(), until: Date.now() + show.hold_seconds * 1000 };
+    if (ok && action !== "hold") buyer.hold = null;
+    if (ok && action === "buy") buyer.message = `${label} is yours`;
+  }
+  const entry = el("li", {}, el("div", { className: "top" },
+    el("span", { className: ok ? "" : "bad", textContent: `${name || "Demo"}: ${action} ${label}${ok ? "" : " – " + body.result}` }),
+    el("span", { textContent: body.ms + " ms" })));
+  for (const command of body.commands) entry.append(el("code", { textContent: command }));
+  const log = document.getElementById("log");
+  log.prepend(entry);
+  while (log.children.length > 6) log.lastChild.remove();
+  refresh();
+}
+
+function pick(name, id) {
+  const buyer = buyers[name];
+  if (buyer.hold) {
+    if (!same(buyer.hold, id)) { buyer.message = "Buy or cancel your seat first"; render(); }
+    return;
+  }
+  act("hold", name, id);
+}
+
+function render() {
+  if (!show) return;
+  for (const panel of document.querySelectorAll("[data-buyer]")) {
+    const name = panel.dataset.buyer, buyer = buyers[name], rows = {};
+    for (const seat of show.seats) {
+      const { section, number } = seat.id;
+      rows[section] ??= el("div", { className: "row" }, section);
+      const button = el("button", { className: `seat ${seat.status}${same(buyer.hold, seat.id) ? " mine" : ""}`,
+        textContent: number, onclick: () => pick(name, seat.id) });
+      button.setAttribute("aria-label", `${name}: seat ${section}${number}, ${seat.status}`);
+      rows[section].append(button);
+    }
+    const status = el("div", { className: "status" });
+    if (offline) status.append(el("b", { className: "bad", textContent: "Can't reach the server" }));
+    else if (buyer.hold) {
+      const left = Math.max(0, Math.ceil((buyer.hold.until - Date.now()) / 1000));
+      const note = buyer.message ? ` · ${buyer.message}` : "";
+      status.append(el("b", { textContent: `${buyer.hold.section}${buyer.hold.number} held, ${left}s left${note}` }),
+        el("button", { textContent: "Cancel", onclick: () => act("cancel", name, buyer.hold) }),
+        el("button", { className: "buy", textContent: "Buy", onclick: () => act("buy", name, buyer.hold) }));
+    } else status.append(el("b", { className: buyer.bad ? "bad" : "", textContent: buyer.message || "Choose a seat" }));
+    panel.replaceChildren(el("h2", { textContent: name }), el("div", { className: "stage", textContent: "Stage" }), ...Object.values(rows), status);
+  }
+  const { sold, recent } = show.stats;
+  document.getElementById("stats").replaceChildren(
+    el("div", {}, el("em", { textContent: "sold (map) " }), JSON.stringify(sold)),
+    el("div", {}, el("em", { textContent: "recent (list) " }), JSON.stringify(recent)));
+}
+
+document.getElementById("reset").onclick = () => {
+  for (const name in buyers) buyers[name] = {};
+  act("reset");
+};
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

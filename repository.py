@@ -57,6 +57,10 @@ class SeatRepository:
         except (FilteredOutError, RecordNotFoundError):
             raise HoldLost(str(hold.seat_id))
 
+    def clear(self, seat_ids: list[SeatId]) -> None:
+        """Free every seat, to restart the demo."""
+        self._session.delete([self._key(seat_id) for seat_id in seat_ids]).execute()
+
     def get(self, seat_id: SeatId) -> Seat:
         return self.get_many([seat_id])[0]
 
@@ -89,6 +93,9 @@ class EventRepository:
     def create(self, show: str, sections: list[str]) -> None:
         bins = {"sold": {section: 0 for section in sections}, "recent": []}
         self._session.upsert(self._events.id(show)).put(bins).execute()
+
+    def exists(self, show: str) -> bool:
+        return any(row.is_ok for row in self._session.query(self._events.id(show)).execute())
 
     def record_sale(self, seat_id: SeatId) -> None:
         """Three changes to one record, in one atomic command."""

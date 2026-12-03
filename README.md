@@ -6,8 +6,9 @@ Pick a seat, hold it for a short time, then buy it. Unpaid holds free themselves
 ```bash
 docker compose up -d
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/pytest -v
+.venv/bin/python api.py
 ```
+Open http://localhost:8000. Run the tests with `.venv/bin/pytest -v`.
 
 ## Data model (namespace `test`)
 | Set | Key | Bins | Why |
@@ -18,6 +19,9 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ## Files
 - `models.py`: seats, holds and events, with no Aerospike code
 - `repository.py`: every Aerospike command
+- `service.py`: the booking rules
+- `api.py`: connects the page to the service
+- `index.html`: the seat map
 - `policies.py`: timeouts and retries
 - `test_repository.py`: the behavior, checked against a real server
 
