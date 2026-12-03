@@ -1,0 +1,8 @@
+services:
+  aerospike:
+    image: aerospike/aerospike-server:8.2   # Community Edition
+    container_name: aerospike-demo
+    environment:
+      SERVICE_PORT: 3100                    # 3000 is used by the FalkorDB demo
+    ports:
+      - "127.0.0.1:3100:3100"
