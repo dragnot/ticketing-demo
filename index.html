@@ -21,8 +21,10 @@
   .legend i { width:15px; height:15px; border-radius:5px 5px 3px 3px; background:var(--free); }
   .legend .held { background:var(--held); } .legend .mine { background:var(--mine); } .legend .sold { background:var(--sold); }
 
-  .buyers { display:grid; grid-template-columns:1fr 1fr; gap:18px; padding:0 28px; }
-  .buyer { background:var(--panel); border-radius:14px; padding:14px 22px 16px; min-width:0; position:relative; overflow:hidden; }
+  .buyers { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(0,1fr); gap:18px; padding:0 28px; }
+  .buyer { background:var(--panel); border-radius:14px; padding:14px 22px 16px; min-width:0; position:relative; overflow:hidden;
+           display:flex; flex-direction:column; --w:32px; --h:30px; --price:52px; --bend:.7px; font-size:14px; }
+  .buyer:first-child { --w:66px; --h:54px; --price:66px; --bend:1.4px; font-size:17px; }   /* Ann is the main view, Bob the reference */
   .buyer h2 { font:800 26px/1 var(--poster); margin:0; position:absolute; }
   .beams { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   .beams polygon { fill:url(#beam); transform-box:fill-box; transform-origin:50% 0; animation:sway 7s ease-in-out infinite alternate; }
@@ -31,15 +33,17 @@
   @media (prefers-reduced-motion:reduce) { .beams polygon { animation:none; } }
   .stage { position:relative; width:250px; margin:0 auto 26px; padding:9px 0 10px; text-align:center; font:800 21px/1 var(--poster);
            color:var(--night); background:var(--mine); clip-path:polygon(0 0,100% 0,92% 100%,8% 100%); }
-  .row { position:relative; display:grid; grid-template-columns:60px repeat(8,48px) 60px; gap:8px; justify-content:center; align-items:center; margin-bottom:8px; color:var(--muted); }
-  .seat { width:48px; height:44px; padding:0; border:0; border-radius:10px 10px 5px 5px; background:var(--free); color:var(--night); font-weight:700; }
+  .buyer:last-child .stage { width:170px; font-size:16px; }
+  .row { position:relative; display:grid; grid-template-columns:var(--price) repeat(8,var(--w)) var(--price); gap:8px; justify-content:center; align-items:center; margin-bottom:8px; color:var(--muted); }
+  .seat { width:var(--w); height:var(--h); padding:0; border:0; border-radius:10px 10px 5px 5px; background:var(--free); color:var(--night); font-weight:700; }
   .seat.free:hover { background:#ffd9c9; }
   .seat.held { background:var(--held); } .seat.mine { background:var(--mine); }
   .seat.sold { background:var(--sold); color:var(--muted); }
-  .status { position:relative; display:flex; align-items:center; gap:10px; min-height:40px; margin-top:14px; }
-  .status p { margin:0 auto 0 0; font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .status { position:relative; display:flex; align-items:center; gap:10px; min-height:40px; margin-top:auto; padding-top:10px; }
+  .status p { margin:0 auto 0 0; font-size:1.15em; font-weight:600; font-variant-numeric:tabular-nums; }
   .status .buy { background:var(--mine); border-color:var(--mine); color:var(--night); }
   .timer { position:absolute; left:0; bottom:0; height:5px; width:0; background:var(--held); transition:width 1s linear; }
+  .buyer:first-child .timer { height:12px; } .buyer:first-child .status { margin-bottom:6px; }
 
   .behind { display:grid; grid-template-columns:1fr 360px; gap:40px; padding:20px 28px 28px; }
   .behind h2 { font-size:16px; margin:0 0 6px; }
@@ -50,7 +54,7 @@
   code { display:block; color:var(--muted); font:14px/1.5 ui-monospace,Menlo,monospace; overflow-wrap:anywhere; }
   #stats code { border-top:1px solid var(--line); padding:7px 0; } #stats b { color:var(--text); }
   @media (max-width:1050px) { .behind { grid-template-columns:1fr; } header { flex-wrap:wrap; } .legend { margin-left:0; } }
-  @media (max-width:1000px) { .buyers { grid-template-columns:1fr; } }
+  @media (max-width:1000px) { .buyers { grid-template-columns:minmax(0,1fr); } }
   @media (max-width:560px) { header,.buyers,.behind { padding-left:14px; padding-right:14px; } .buyer { padding:14px 10px 16px; } .legend { flex-wrap:wrap; }
     .row { grid-template-columns:34px repeat(8,minmax(0,1fr)); gap:4px; } .row > :last-child { display:none; } .seat { width:100%; } .stage { width:170px; }
     #log li { grid-template-columns:1fr 70px; } #log li > :nth-child(2) { grid-column:1/-1; grid-row:2; } }
@@ -97,7 +101,7 @@ function build() {
     for (const { id } of show.seats) {
       rows[id.section] ??= el("div", { className: "row" }, el("span", { textContent: `${id.section}  $${PRICES[id.section]}` }));
       const seat = el("button", { textContent: id.number, onclick: () => pick(name, id) });
-      seat.style.translate = `0 ${-((id.number - 4.5) ** 2).toFixed(1)}px`;   // curve the rows around the stage
+      seat.style.translate = `0 calc(var(--bend) * ${-((id.number - 4.5) ** 2).toFixed(1)})`;   // curve the rows around the stage
       rows[id.section].append(buyer.seats[label(id)] = seat);
     }
     for (const row of Object.values(rows)) row.append(el("span"));
