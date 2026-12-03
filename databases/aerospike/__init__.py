@@ -24,6 +24,7 @@ COMMANDS = {
 
 @contextmanager
 def connect():
+    """One connection and one session, shared by both repositories."""
     with ClusterDefinition("127.0.0.1", 3100).connect() as cluster:
         session = cluster.create_session(BOOKING)
         yield AerospikeSeatRepository(session), AerospikeEventRepository(session)

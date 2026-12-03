@@ -21,6 +21,7 @@ class BookingService:
             events.create(self.SHOW)
 
     def hold(self, labels: list[str], user: str) -> Hold:
+        """Reserve 1 or 2 seats for a short time."""
         return self._seats.hold(self._find(labels), user, self.HOLD_SECONDS)
 
     def buy(self, labels: list[str], user: str, hold_id: str) -> None:
@@ -30,6 +31,7 @@ class BookingService:
         self._events.add_order(order, self._total(order))
 
     def cancel(self, labels: list[str], user: str, hold_id: str) -> None:
+        """Let go of seats that aren't paid for yet."""
         self._seats.cancel(self._order(labels, user, hold_id))
 
     def refund(self, labels: list[str], user: str, hold_id: str) -> None:
@@ -45,10 +47,12 @@ class BookingService:
         return self._events.stats(self.SHOW)
 
     def reset(self) -> None:
+        """Free every seat and start the totals again."""
         self._seats.clear(list(self._layout.values()))
         self._events.create(self.SHOW)
 
     def _find(self, labels: list[str]) -> list[SeatId]:
+        """Turn "A3" into a seat, and reject seats that don't exist."""
         labels = sorted(set(labels))
         if not 1 <= len(labels) <= self.MAX_SEATS or not all(label in self._layout for label in labels):
             raise ValueError(f"Choose 1 to {self.MAX_SEATS} seats")
@@ -58,4 +62,5 @@ class BookingService:
         return Hold(tuple(self._find(labels)), user, hold_id)
 
     def _total(self, order: Hold) -> int:
+        """Prices come from here, never from the page."""
         return sum(self.PRICES[seat_id.section] for seat_id in order.seat_ids)

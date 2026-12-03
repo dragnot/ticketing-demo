@@ -1,4 +1,7 @@
-"""The data layer: every Aerospike command in the app is in this file."""
+"""The data layer: every Aerospike command in the app is in this file.
+
+Aerospike terms: namespace = database, set = table, record = row, bin = column.
+"""
 from uuid import uuid4
 
 from aerospike_sdk import AerospikeError, DataSet
@@ -32,7 +35,7 @@ class AerospikeSeatRepository(SeatRepository):
             # insert = create only, so exactly one buyer can win each seat
             run(self._session.insert(self._keys(seat_ids))
                 .put(bins)
-                .expire_record_after_seconds(seconds))
+                .expire_record_after_seconds(seconds))  # TTL: Aerospike frees unpaid seats
         except RecordExistsError:
             self.cancel(hold)  # we may have got one of the two: give it back
             raise SeatTaken(hold.label)
@@ -46,10 +49,11 @@ class AerospikeSeatRepository(SeatRepository):
     def buy(self, hold: Hold) -> None:
         """Turn a hold into a sale. Safe to repeat: the result is the same."""
         try:
+            # update = the record must still exist, so an expired hold can't be bought
             run(self._session.update(self._keys(hold.seat_ids))
                 .bin("status").set_to(SeatStatus.SOLD.value)
-                .where(f"$.hold_id == '{hold.hold_id}'")
-                .never_expire())
+                .where(f"$.hold_id == '{hold.hold_id}'")  # checked on the server: only the holder can buy
+                .never_expire())  # removes the TTL
         except (FilteredOutError, RecordNotFoundError):
             self.refund(hold)  # one seat expired: don't sell only the other
             raise HoldLost(hold.label)
@@ -68,11 +72,13 @@ class AerospikeSeatRepository(SeatRepository):
 
     def get_many(self, seat_ids: list[SeatId]) -> list[Seat]:
         """Read the whole seat map in one batch."""
+        # Free seats have no record, so they're simply missing from the result
         found = {row.key.value: row.record_or_raise().bins
                  for row in self._session.query(*self._keys(seat_ids)).execute()}
         return [self._to_seat(seat_id, found.get(str(seat_id))) for seat_id in seat_ids]
 
     def _release(self, hold: Hold, status: SeatStatus) -> None:
+        """Delete the records, but only if they belong to this hold."""
         try:
             run(self._session.delete(self._keys(hold.seat_ids))
                 .where(f"$.hold_id == '{hold.hold_id}' and $.status == '{status.value}'"))
@@ -99,6 +105,7 @@ class AerospikeEventRepository(EventRepository):
         self._events = DataSet.of(NAMESPACE, "events")
 
     def create(self, show: str) -> None:
+        """Start a show at zero, or reset it. upsert = create or overwrite."""
         bins = {"revenue": 0, "orders": {}, "recent": []}
         self._session.upsert(self._events.id(show)).put(bins).execute()
 
@@ -108,10 +115,10 @@ class AerospikeEventRepository(EventRepository):
     def add_order(self, order: Hold, total: int) -> None:
         """One atomic command. The filter skips an order that's already counted."""
         (self._session.update(self._key(order))
-            .bin("revenue").add(total)
-            .bin("orders").on_map_key(order.hold_id).set_to(order.label)
-            .bin("recent").list_append(order.label)
-            .bin("recent").list_trim(-self.RECENT_LIMIT, self.RECENT_LIMIT)
+            .bin("revenue").add(total)                                       # integer: add
+            .bin("orders").on_map_key(order.hold_id).set_to(order.label)     # map: add the order
+            .bin("recent").list_append(order.label)                          # list: add to the end
+            .bin("recent").list_trim(-self.RECENT_LIMIT, self.RECENT_LIMIT)  # list: keep the last 10
             .where(f"not($.orders.'{order.hold_id}'.exists())")
             .execute())
 
