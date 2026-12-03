@@ -3,62 +3,79 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seat holds on Aerospike</title>
+<title>Static Coyote tickets</title>
 <style>
-  :root { --ink:#16202b; --muted:#5a6877; --line:#d3dae1; --bg:#eef1f4; --panel:#fff;
-          --held:#f2b134; --sold:#16202b; --free:#1b7f5c; --bad:#b3261e; }
+  :root { --night:#120e13; --panel:#1d171e; --line:#3a3039; --text:#f6efe6; --muted:#b3a6a8;
+          --free:#f6efe6; --held:#ffb02e; --mine:#ff5a36; --sold:#51444f;
+          --poster:"Avenir Next Condensed","Arial Narrow",Impact,sans-serif; }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, sans-serif; }
-  header { display:flex; align-items:center; gap:24px; padding:16px 28px; }
-  h1 { font-size:22px; margin:0; } h2 { font-size:18px; margin:0; }
-  .legend { display:flex; gap:18px; color:var(--muted); margin-left:auto; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--night); color:var(--text); font:16px/1.4 "Avenir Next",system-ui,sans-serif; }
+  button { font:inherit; font-weight:600; cursor:pointer; border:1px solid var(--line); border-radius:8px; background:none; color:var(--text); padding:7px 16px; }
+  button:focus-visible { outline:3px solid #7cc4ff; outline-offset:2px; }
+  header { display:flex; align-items:flex-end; gap:28px; padding:18px 28px 14px; }
+  h1 { font:800 50px/.9 var(--poster); margin:0; color:var(--mine); }
+  header p { margin:0; color:var(--muted); } header p b { display:block; color:var(--text); }
+  .legend { display:flex; gap:18px; margin-left:auto; color:var(--muted); }
   .legend span { display:flex; align-items:center; gap:7px; }
-  .legend i { width:16px; height:16px; border-radius:5px 5px 3px 3px; border:2px solid var(--free); }
-  .legend .held { background:var(--held); border-color:var(--held); }
-  .legend .sold { background:var(--sold); border-color:var(--sold); }
-  main { display:grid; grid-template-columns:1fr 1fr 380px; gap:18px; padding:0 28px 28px; align-items:start; }
-  section { background:var(--panel); border-radius:12px; padding:18px 20px; min-width:0; }
-  button { font:inherit; cursor:pointer; border-radius:8px; border:1px solid var(--line); background:#fff; color:var(--ink); padding:7px 16px; }
-  button:focus-visible { outline:3px solid #2f6fd6; outline-offset:2px; }
-  .stage { margin:14px 0 18px; padding:5px; text-align:center; color:var(--muted); background:var(--bg); border-radius:4px 4px 40px 40px; }
-  .row { display:grid; grid-template-columns:22px repeat(8,1fr); gap:7px; align-items:center; margin-bottom:9px; color:var(--muted); }
-  .seat { aspect-ratio:1; padding:0; min-width:0; border:2px solid var(--free); color:var(--free); border-radius:10px 10px 5px 5px; font-weight:600; }
-  .seat:hover { background:#e3f2ec; }
-  .seat.held { background:var(--held); border-color:var(--held); color:var(--ink); }
-  .seat.mine { box-shadow:0 0 0 3px #fff, 0 0 0 5px var(--ink); }
-  .seat.sold { background:var(--sold); border-color:var(--sold); color:#fff; }
-  .status { min-height:44px; margin-top:16px; display:flex; align-items:center; gap:10px; }
-  .status b { margin-right:auto; font-variant-numeric:tabular-nums; }
-  .status .buy { background:var(--free); border-color:var(--free); color:#fff; }
-  .bad { color:var(--bad); }
-  .data { margin:8px 0 20px; font:14px/1.5 ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
-  .data div { margin-top:6px; } .data em { color:var(--muted); font-style:normal; }
-  ol { list-style:none; margin:8px 0 0; padding:0; }
-  ol li { padding:9px 0; border-top:1px solid var(--line); font-size:14px; }
-  ol .top { display:flex; justify-content:space-between; gap:10px; font-weight:600; }
-  ol code { display:block; color:var(--muted); font:13px/1.45 ui-monospace, Menlo, monospace; }
-  @media (max-width:1100px) { main { grid-template-columns:1fr 1fr; } .side { grid-column:1/-1; } }
-  @media (max-width:700px) { main { grid-template-columns:1fr; } header { flex-wrap:wrap; } }
+  .legend i { width:15px; height:15px; border-radius:5px 5px 3px 3px; background:var(--free); }
+  .legend .held { background:var(--held); } .legend .mine { background:var(--mine); } .legend .sold { background:var(--sold); }
+
+  .buyers { display:grid; grid-template-columns:1fr 1fr; gap:18px; padding:0 28px; }
+  .buyer { background:var(--panel); border-radius:14px; padding:14px 22px 16px; min-width:0; position:relative; overflow:hidden; }
+  .buyer h2 { font:800 26px/1 var(--poster); margin:0; position:absolute; }
+  .beams { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .beams polygon { fill:url(#beam); transform-box:fill-box; transform-origin:50% 0; animation:sway 7s ease-in-out infinite alternate; }
+  .beams polygon:nth-child(even) { animation-direction:alternate-reverse; }
+  @keyframes sway { from { transform:rotate(-5deg); } to { transform:rotate(5deg); } }
+  @media (prefers-reduced-motion:reduce) { .beams polygon { animation:none; } }
+  .stage { position:relative; width:250px; margin:0 auto 26px; padding:9px 0 10px; text-align:center; font:800 21px/1 var(--poster);
+           color:var(--night); background:var(--mine); clip-path:polygon(0 0,100% 0,92% 100%,8% 100%); }
+  .row { position:relative; display:grid; grid-template-columns:60px repeat(8,48px) 60px; gap:8px; justify-content:center; align-items:center; margin-bottom:8px; color:var(--muted); }
+  .seat { width:48px; height:44px; padding:0; border:0; border-radius:10px 10px 5px 5px; background:var(--free); color:var(--night); font-weight:700; }
+  .seat.free:hover { background:#ffd9c9; }
+  .seat.held { background:var(--held); } .seat.mine { background:var(--mine); }
+  .seat.sold { background:var(--sold); color:var(--muted); }
+  .status { position:relative; display:flex; align-items:center; gap:10px; min-height:40px; margin-top:14px; }
+  .status p { margin:0 auto 0 0; font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .status .buy { background:var(--mine); border-color:var(--mine); color:var(--night); }
+  .timer { position:absolute; left:0; bottom:0; height:5px; width:0; background:var(--held); transition:width 1s linear; }
+
+  .behind { display:grid; grid-template-columns:1fr 360px; gap:40px; padding:20px 28px 28px; }
+  .behind h2 { font-size:16px; margin:0 0 6px; }
+  #log { list-style:none; margin:0; padding:0; }
+  #log li { display:grid; grid-template-columns:250px 1fr 80px; gap:16px; padding:7px 0; border-top:1px solid var(--line); align-items:baseline; }
+  #log li > :last-child { text-align:right; font-weight:700; font-variant-numeric:tabular-nums; }
+  #log .no { color:var(--held); }
+  code { display:block; color:var(--muted); font:14px/1.5 ui-monospace,Menlo,monospace; overflow-wrap:anywhere; }
+  #stats code { border-top:1px solid var(--line); padding:7px 0; } #stats b { color:var(--text); }
+  @media (max-width:1050px) { .behind { grid-template-columns:1fr; } header { flex-wrap:wrap; } .legend { margin-left:0; } }
+  @media (max-width:1000px) { .buyers { grid-template-columns:1fr; } }
+  @media (max-width:560px) { header,.buyers,.behind { padding-left:14px; padding-right:14px; } .buyer { padding:14px 10px 16px; } .legend { flex-wrap:wrap; }
+    .row { grid-template-columns:34px repeat(8,minmax(0,1fr)); gap:4px; } .row > :last-child { display:none; } .seat { width:100%; } .stage { width:170px; }
+    #log li { grid-template-columns:1fr 70px; } #log li > :nth-child(2) { grid-column:1/-1; grid-row:2; } }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><linearGradient id="beam" x2="0" y2="1">
+  <stop stop-color="#ffb02e" stop-opacity=".34"/><stop offset="1" stop-color="#ff5a36" stop-opacity="0"/></linearGradient></svg>
 <header>
-  <h1>Pick your seat</h1>
-  <div class="legend"><span><i></i>Free</span><span><i class="held"></i>Held</span><span><i class="sold"></i>Sold</span></div>
+  <h1>Static Coyote</h1>
+  <p><b>Harbor Arena</b>Saturday, June 12, 2027, 8 PM</p>
+  <div class="legend"><span><i></i>Free</span><span><i class="mine"></i>Yours</span><span><i class="held"></i>On hold</span><span><i class="sold"></i>Sold</span></div>
   <button id="reset">Reset</button>
 </header>
 <main>
-  <section data-buyer="Ann"></section>
-  <section data-buyer="Bob"></section>
-  <section class="side">
-    <h2>Event record</h2>
-    <div class="data" id="stats"></div>
-    <h2>Aerospike commands</h2>
-    <ol id="log"></ol>
-  </section>
+  <div class="buyers"></div>
+  <div class="behind">
+    <section><h2>What Aerospike just did</h2><ol id="log"></ol></section>
+    <section><h2>Event record</h2><div id="stats"></div></section>
+  </div>
 </main>
 <script>
-const buyers = { Ann: {}, Bob: {} };   // each: { hold, message }
+const PRICES = { A: 180, B: 140, C: 95, D: 65 };
+const SAY = { "Seat is taken": "was just taken. Try another seat.", "Hold has expired": "is no longer on hold for you." };
+const buyers = { Ann: {}, Bob: {} };   // each: { hold, message, seats, ...page elements }
 let show = null, offline = false;
 
 function el(tag, props = {}, ...children) {
@@ -66,7 +83,57 @@ function el(tag, props = {}, ...children) {
   node.append(...children);
   return node;
 }
-const same = (hold, id) => hold && hold.section === id.section && hold.number === id.number;
+const label = id => id.section + id.number;
+const same = (hold, id) => Boolean(hold) && label(hold) === label(id);
+
+// Built once, then updated in place, so a refresh never swallows a click.
+function build() {
+  for (const [name, buyer] of Object.entries(buyers)) {
+    const panel = el("section", { className: "buyer" }), rows = {};
+    panel.dataset.buyer = name;
+    panel.innerHTML = `<svg class="beams" viewBox="0 0 600 340" preserveAspectRatio="none" aria-hidden="true">${
+      [210, 260, 340, 390].map((x, i) => `<polygon points="${x},0 ${x - 190 + i * 70},340 ${x - 60 + i * 70},340"/>`).join("")}</svg>`;
+    buyer.seats = {};
+    for (const { id } of show.seats) {
+      rows[id.section] ??= el("div", { className: "row" }, el("span", { textContent: `${id.section}  $${PRICES[id.section]}` }));
+      const seat = el("button", { textContent: id.number, onclick: () => pick(name, id) });
+      seat.style.translate = `0 ${-((id.number - 4.5) ** 2).toFixed(1)}px`;   // curve the rows around the stage
+      rows[id.section].append(buyer.seats[label(id)] = seat);
+    }
+    for (const row of Object.values(rows)) row.append(el("span"));
+    buyer.text = el("p");
+    buyer.text.setAttribute("role", "status");
+    buyer.cancel = el("button", { textContent: "Cancel", onclick: () => act("cancel", name, buyer.hold) });
+    buyer.buy = el("button", { className: "buy", onclick: () => act("buy", name, buyer.hold) });
+    buyer.timer = el("div", { className: "timer" });
+    panel.append(el("h2", { textContent: name }), el("div", { className: "stage", textContent: "Static Coyote" }),
+      ...Object.values(rows), el("div", { className: "status" }, buyer.text, buyer.cancel, buyer.buy), buyer.timer);
+    document.querySelector(".buyers").append(panel);
+  }
+}
+
+function update() {
+  if (!show) return;
+  for (const [name, buyer] of Object.entries(buyers)) {
+    for (const { id, status, user } of show.seats) {
+      const mine = same(buyer.hold, id) || (status === "held" && user === name);
+      const seat = buyer.seats[label(id)];
+      seat.className = `seat ${mine ? "mine" : status}`;
+      seat.setAttribute("aria-label", `${name}: seat ${label(id)}, ${mine ? "yours" : status}`);
+    }
+    const hold = buyer.hold, left = hold ? Math.max(0, Math.ceil((hold.until - Date.now()) / 1000)) : 0;
+    buyer.cancel.hidden = buyer.buy.hidden = !hold;
+    if (hold) buyer.buy.textContent = `Buy for $${PRICES[hold.section]}`;
+    buyer.text.textContent = offline ? "Can't reach the box office. Trying again."
+      : hold ? (buyer.message || `${label(hold)} is yours for ${left}s`) : buyer.message || "Pick a seat";
+    buyer.timer.style.transition = left === show.hold_seconds ? "none" : "";
+    buyer.timer.style.width = hold ? `${left / show.hold_seconds * 100}%` : "0";
+  }
+  const { sold, recent } = show.stats;
+  document.getElementById("stats").replaceChildren(
+    el("code", {}, el("b", { textContent: "sold, a map: " }), JSON.stringify(sold)),
+    el("code", {}, el("b", { textContent: "recent, a list: " }), JSON.stringify(recent)));
+}
 
 async function refresh() {
   const started = Date.now();
@@ -76,83 +143,51 @@ async function refresh() {
     show = await response.json();
     offline = false;
   } catch { offline = true; }
+  if (show && !buyers.Ann.seats) build();
   for (const [name, buyer] of Object.entries(buyers)) {
     if (!buyer.hold || offline || buyer.hold.since >= started) continue;
-    const seat = show.seats.find(s => same(buyer.hold, s.id));
-    if (seat.user !== name) {
-      buyer.message = `${seat.id.section}${seat.id.number} wasn't paid for in time`;
+    if (show.seats.find(seat => same(buyer.hold, seat.id)).user !== name) {
+      buyer.message = `Time's up. ${label(buyer.hold)} is back on sale.`;
       buyer.hold = null;
     }
   }
-  render();
+  update();
 }
 
 async function act(action, name, seat) {
-  const buyer = buyers[name], label = seat ? seat.section + seat.number : "";
   let body;
   try {
     const response = await fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(seat ? { section: seat.section, number: seat.number, user: name, hold_id: seat.hold_id || "" } : {}) });
     body = await response.json();
-  } catch { offline = true; return render(); }
-  const ok = body.result === "OK";
+  } catch { offline = true; return update(); }
+  const ok = body.result === "OK", buyer = buyers[name], seatName = seat ? label(seat) : "";
   if (buyer) {
-    buyer.message = ok ? "" : `${label}: ${body.result}`;
-    buyer.bad = !ok;
+    buyer.message = ok ? "" : SAY[body.result] ? `${seatName} ${SAY[body.result]}` : body.result;
     if (ok && action === "hold") buyer.hold = { ...seat, hold_id: body.hold_id, since: Date.now(), until: Date.now() + show.hold_seconds * 1000 };
     if (ok && action !== "hold") buyer.hold = null;
-    if (ok && action === "buy") buyer.message = `${label} is yours`;
+    if (ok && action === "buy") buyer.message = `You got ${seatName}. See you at the show!`;
   }
-  const entry = el("li", {}, el("div", { className: "top" },
-    el("span", { className: ok ? "" : "bad", textContent: `${name || "Demo"}: ${action} ${label}${ok ? "" : " – " + body.result}` }),
-    el("span", { textContent: body.ms + " ms" })));
-  for (const command of body.commands) entry.append(el("code", { textContent: command }));
   const log = document.getElementById("log");
-  log.prepend(entry);
-  while (log.children.length > 6) log.lastChild.remove();
+  log.prepend(el("li", {},
+    el("span", { className: ok ? "" : "no", textContent: `${name || "Demo"}: ${action} ${seatName}${ok ? "" : ", " + body.result.toLowerCase()}` }),
+    el("div", {}, ...body.commands.map(command => el("code", { textContent: command }))),
+    el("span", { textContent: `${body.ms} ms` })));
+  while (log.children.length > 5) log.lastChild.remove();
   refresh();
 }
 
 function pick(name, id) {
   const buyer = buyers[name];
-  if (buyer.hold) {
-    if (!same(buyer.hold, id)) { buyer.message = "Buy or cancel your seat first"; render(); }
-    return;
-  }
-  act("hold", name, id);
-}
-
-function render() {
-  if (!show) return;
-  for (const panel of document.querySelectorAll("[data-buyer]")) {
-    const name = panel.dataset.buyer, buyer = buyers[name], rows = {};
-    for (const seat of show.seats) {
-      const { section, number } = seat.id;
-      rows[section] ??= el("div", { className: "row" }, section);
-      const button = el("button", { className: `seat ${seat.status}${same(buyer.hold, seat.id) ? " mine" : ""}`,
-        textContent: number, onclick: () => pick(name, seat.id) });
-      button.setAttribute("aria-label", `${name}: seat ${section}${number}, ${seat.status}`);
-      rows[section].append(button);
-    }
-    const status = el("div", { className: "status" });
-    if (offline) status.append(el("b", { className: "bad", textContent: "Can't reach the server" }));
-    else if (buyer.hold) {
-      const left = Math.max(0, Math.ceil((buyer.hold.until - Date.now()) / 1000));
-      const note = buyer.message ? ` · ${buyer.message}` : "";
-      status.append(el("b", { textContent: `${buyer.hold.section}${buyer.hold.number} held, ${left}s left${note}` }),
-        el("button", { textContent: "Cancel", onclick: () => act("cancel", name, buyer.hold) }),
-        el("button", { className: "buy", textContent: "Buy", onclick: () => act("buy", name, buyer.hold) }));
-    } else status.append(el("b", { className: buyer.bad ? "bad" : "", textContent: buyer.message || "Choose a seat" }));
-    panel.replaceChildren(el("h2", { textContent: name }), el("div", { className: "stage", textContent: "Stage" }), ...Object.values(rows), status);
-  }
-  const { sold, recent } = show.stats;
-  document.getElementById("stats").replaceChildren(
-    el("div", {}, el("em", { textContent: "sold (map) " }), JSON.stringify(sold)),
-    el("div", {}, el("em", { textContent: "recent (list) " }), JSON.stringify(recent)));
+  if (!buyer.hold) return act("hold", name, id);
+  if (same(buyer.hold, id)) return;
+  buyer.message = `Buy or cancel ${label(buyer.hold)} first`;
+  update();
+  setTimeout(() => { if (buyer.hold) { buyer.message = ""; update(); } }, 2000);
 }
 
 document.getElementById("reset").onclick = () => {
-  for (const name in buyers) buyers[name] = {};
+  for (const buyer of Object.values(buyers)) buyer.hold = buyer.message = null;
   act("reset");
 };
 refresh();
