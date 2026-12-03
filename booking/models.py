@@ -1,4 +1,4 @@
-"""The logic model: seats, holds and events. No Aerospike code in here."""
+"""The logic model: seats, holds and events. No database code in here."""
 from dataclasses import dataclass
 from enum import Enum
 from uuid import UUID

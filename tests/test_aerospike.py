@@ -1,4 +1,4 @@
-"""Runs against the real database: docker compose up -d, then pytest -v"""
+"""Runs against the real database: start Aerospike (see README), then pytest -v"""
 import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -7,9 +7,9 @@ import pytest
 from aerospike_sdk.exceptions import TimeoutError
 from aerospike_sdk.sync import ClusterDefinition
 
-from models import HoldLost, SeatId, SeatStatus, SeatTaken
-from policies import BOOKING
-from repository import EventRepository, SeatRepository
+from booking.models import HoldLost, SeatId, SeatStatus, SeatTaken
+from databases.aerospike.policies import BOOKING
+from databases.aerospike.repository import AerospikeEventRepository, AerospikeSeatRepository
 
 
 @pytest.fixture(scope="module")
@@ -20,7 +20,7 @@ def session():
 
 @pytest.fixture
 def seats(session):
-    return SeatRepository(session)
+    return AerospikeSeatRepository(session)
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ def test_ann_keeps_her_seat_when_the_reply_is_lost(seats, seat_id, session, monk
 
 
 def test_sales_update_the_map_and_keep_the_last_10(session, seat_id):
-    events = EventRepository(session)
+    events = AerospikeEventRepository(session)
     events.create(seat_id.show, ["A", "B"])
     for number in range(1, 13):
         events.record_sale(SeatId(seat_id.show, "A", number))

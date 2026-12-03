@@ -5,12 +5,13 @@ from aerospike_sdk import AerospikeError, DataSet
 from aerospike_sdk.exceptions import FilteredOutError, RecordExistsError, RecordNotFoundError
 from aerospike_sdk.sync import Session
 
-from models import EventStats, Hold, HoldLost, Seat, SeatId, SeatStatus, SeatTaken
+from booking.models import EventStats, Hold, HoldLost, Seat, SeatId, SeatStatus, SeatTaken
+from booking.repositories import EventRepository, SeatRepository
 
 NAMESPACE = "test"
 
 
-class SeatRepository:
+class AerospikeSeatRepository(SeatRepository):
     """One record per held or sold seat. A free seat has no record."""
 
     def __init__(self, session: Session):
@@ -61,9 +62,6 @@ class SeatRepository:
         """Free every seat, to restart the demo."""
         self._session.delete([self._key(seat_id) for seat_id in seat_ids]).execute()
 
-    def get(self, seat_id: SeatId) -> Seat:
-        return self.get_many([seat_id])[0]
-
     def get_many(self, seat_ids: list[SeatId]) -> list[Seat]:
         """Read the whole seat map in one batch."""
         keys = [self._key(seat_id) for seat_id in seat_ids]
@@ -81,7 +79,7 @@ class SeatRepository:
         return Seat(seat_id, SeatStatus(bins["status"]), bins["user"], bins["hold_id"])
 
 
-class EventRepository:
+class AerospikeEventRepository(EventRepository):
     """One record per show: a map of sales per section and a list of recent sales."""
 
     RECENT_LIMIT = 10

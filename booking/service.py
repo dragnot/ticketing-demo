@@ -1,6 +1,6 @@
-"""The booking rules. Uses the repositories and knows nothing about Aerospike."""
-from models import EventStats, Hold, Seat, SeatId
-from repository import EventRepository, SeatRepository
+"""The booking rules. Works with any database that implements the repositories."""
+from booking.models import EventStats, Hold, Seat, SeatId
+from booking.repositories import EventRepository, SeatRepository
 
 
 class BookingService:

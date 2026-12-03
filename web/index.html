@@ -73,7 +73,7 @@
 <main>
   <div class="buyers"></div>
   <div class="behind">
-    <section><h2>What Aerospike just did</h2><ol id="log"></ol></section>
+    <section><h2 id="did"></h2><ol id="log"></ol></section>
     <section><h2>Event record</h2><div id="stats"></div></section>
   </div>
 </main>
@@ -93,6 +93,7 @@ const same = (hold, id) => Boolean(hold) && label(hold) === label(id);
 
 // Built once, then updated in place, so a refresh never swallows a click.
 function build() {
+  document.getElementById("did").textContent = `What ${show.database} just did`;
   for (const [name, buyer] of Object.entries(buyers)) {
     const panel = el("section", { className: "buyer" }), rows = {};
     panel.dataset.buyer = name;

@@ -16,6 +16,6 @@ BOOKING = Behavior.DEFAULT.derive_with_changes(
     # At 150ms, a read has time to try again within its 500ms total.
     reads=Settings(total_timeout=ms(500), socket_timeout=ms(150)),
     # Writes stay at zero retries: a repeated insert would report "taken"
-    # to the very person who got the seat. See SeatRepository.hold().
+    # to the very person who got the seat. See AerospikeSeatRepository.hold().
     writes=Settings(total_timeout=ms(1000), max_retries=0),
 )
