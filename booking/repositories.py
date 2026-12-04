@@ -18,6 +18,9 @@ class SeatRepository(ABC):
     def refund(self, order: Hold) -> None: ...
 
     @abstractmethod
+    def import_sold(self, order: Hold) -> bool: ...
+
+    @abstractmethod
     def clear(self, seat_ids: list[SeatId]) -> None: ...
 
     @abstractmethod

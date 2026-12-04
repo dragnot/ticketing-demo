@@ -4,21 +4,21 @@ from booking.repositories import EventRepository, SeatRepository
 
 
 class BookingService:
-    SHOW = "show1"
     PRICES = {"A": 180, "B": 140, "C": 95, "D": 65}
     SEATS_PER_SECTION = 8
     MAX_SEATS = 2
     HOLD_SECONDS = 20
 
-    def __init__(self, seats: SeatRepository, events: EventRepository):
+    def __init__(self, seats: SeatRepository, events: EventRepository, show: str = "show1"):
         self._seats = seats
         self._events = events
-        layout = [SeatId(self.SHOW, section, number)
+        self.show = show
+        layout = [SeatId(self.show, section, number)
                   for section in self.PRICES
                   for number in range(1, self.SEATS_PER_SECTION + 1)]
         self._layout = {seat_id.label: seat_id for seat_id in layout}
-        if not events.exists(self.SHOW):
-            events.create(self.SHOW)
+        if not events.exists(self.show):
+            events.create(self.show)
 
     def hold(self, labels: list[str], user: str) -> Hold:
         """Reserve 1 or 2 seats for a short time."""
@@ -40,16 +40,24 @@ class BookingService:
         self._events.remove_order(order, self._total(order))
         self._seats.refund(order)
 
+    def import_order(self, labels: list[str], user: str, order_id: str) -> bool:
+        """Backfill a past order. Returns False if a live buyer already has one of the seats."""
+        order = self._order(labels, user, order_id)
+        imported = self._seats.import_sold(order)
+        if imported:
+            self._events.add_order(order, self._total(order))
+        return imported
+
     def seat_map(self) -> list[Seat]:
         return self._seats.get_many(list(self._layout.values()))
 
     def stats(self) -> EventStats:
-        return self._events.stats(self.SHOW)
+        return self._events.stats(self.show)
 
     def reset(self) -> None:
         """Free every seat and start the totals again."""
         self._seats.clear(list(self._layout.values()))
-        self._events.create(self.SHOW)
+        self._events.create(self.show)
 
     def _find(self, labels: list[str]) -> list[SeatId]:
         """Turn "A3" into a seat, and reject seats that don't exist."""

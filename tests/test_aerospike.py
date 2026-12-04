@@ -22,14 +22,11 @@ def session():
 @pytest.fixture
 def booking(session):
     """A new show for every test, removed afterwards."""
-    class TestShow(BookingService):
-        SHOW = f"test-{uuid4().hex[:8]}"
-        HOLD_SECONDS = 30
-
-    service = TestShow(AerospikeSeatRepository(session), AerospikeEventRepository(session))
+    show = f"test-{uuid4().hex[:8]}"
+    service = BookingService(AerospikeSeatRepository(session), AerospikeEventRepository(session), show)
     yield service
     service.reset()
-    session.delete(service._events._events.id(service.SHOW)).execute()
+    session.delete(service._events._events.id(service.show)).execute()
 
 
 def status(booking, label):
@@ -113,3 +110,14 @@ def test_ann_keeps_her_seats_when_the_reply_is_lost(booking, session, monkeypatc
     monkeypatch.setattr(repository, "run", lose_the_first_reply)
     booking.hold(["A3", "A4"], "ann")
     assert status(booking, "A3") == status(booking, "A4") == SeatStatus.HELD
+
+
+def test_a_backfill_can_run_twice_and_never_overwrites_a_live_seat(booking):
+    live = booking.hold(["A3"], "ann")
+    booking.buy(["A3"], "ann", live.hold_id)
+    past, clash = uuid4().hex, uuid4().hex
+    for _ in range(2):
+        assert booking.import_order(["B1", "B2"], "old", past)
+        assert not booking.import_order(["A3", "A4"], "old", clash)
+    assert booking.stats().revenue == 180 + 280
+    assert status(booking, "A4") == SeatStatus.FREE

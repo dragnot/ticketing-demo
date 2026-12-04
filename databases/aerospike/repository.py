@@ -2,10 +2,11 @@
 
 Aerospike terms: namespace = database, set = table, record = row, bin = column.
 """
+from contextlib import suppress
 from uuid import uuid4
 
 from aerospike_sdk import AerospikeError, DataSet
-from aerospike_sdk.exceptions import FilteredOutError, RecordExistsError, RecordNotFoundError
+from aerospike_sdk.exceptions import FilteredOutError, KeyBusyError, RecordExistsError, RecordNotFoundError
 from aerospike_sdk.sync import Session
 
 from booking.models import EventStats, Hold, HoldLost, Seat, SeatId, SeatStatus, SeatTaken
@@ -30,14 +31,15 @@ class AerospikeSeatRepository(SeatRepository):
     def hold(self, seat_ids: list[SeatId], user: str, seconds: int) -> Hold:
         """Claim every seat or none. Unpaid seats free themselves when they expire."""
         hold = Hold(tuple(seat_ids), user, uuid4().hex)
-        bins = {"status": SeatStatus.HELD.value, "user": user, "hold_id": hold.hold_id}
         try:
             # insert = create only, so exactly one buyer can win each seat
             run(self._session.insert(self._keys(seat_ids))
-                .put(bins)
+                .put(self._bins(hold, SeatStatus.HELD))
                 .expire_record_after_seconds(seconds))  # TTL: Aerospike frees unpaid seats
-        except RecordExistsError:
-            self.cancel(hold)  # we may have got one of the two: give it back
+        except (RecordExistsError, KeyBusyError):  # busy = a crowd is after this seat
+            if len(seat_ids) > 1:
+                with suppress(AerospikeError):  # if this fails, the TTL frees the seat
+                    self.cancel(hold)  # we may have got one of the two: give it back
             raise SeatTaken(hold.label)
         except AerospikeError:
             # The reply was lost, so the write may have worked. Read the seats back.
@@ -66,6 +68,19 @@ class AerospikeSeatRepository(SeatRepository):
         """Free the sold seats of one order."""
         self._release(order, SeatStatus.SOLD)
 
+    def import_sold(self, order: Hold) -> bool:
+        """Backfill a past order. Never overwrites a live seat, and safe to repeat."""
+        try:
+            run(self._session.insert(self._keys(order.seat_ids))
+                .put(self._bins(order, SeatStatus.SOLD))
+                .never_expire())
+        except RecordExistsError:
+            # Ours from an earlier run? Fine. Someone else's? They keep it.
+            if any(seat.hold_id != order.hold_id for seat in self.get_many(order.seat_ids)):
+                self.refund(order)
+                return False
+        return True
+
     def clear(self, seat_ids: list[SeatId]) -> None:
         """Free every seat, to restart the demo."""
         self._session.delete(self._keys(seat_ids)).execute()
@@ -87,6 +102,10 @@ class AerospikeSeatRepository(SeatRepository):
 
     def _keys(self, seat_ids):
         return [self._seats.id(str(seat_id)) for seat_id in seat_ids]
+
+    @staticmethod
+    def _bins(hold: Hold, status: SeatStatus) -> dict:
+        return {"status": status.value, "user": hold.user, "hold_id": hold.hold_id}
 
     @staticmethod
     def _to_seat(seat_id: SeatId, bins: dict | None) -> Seat:
