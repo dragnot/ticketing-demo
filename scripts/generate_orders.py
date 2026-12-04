@@ -8,20 +8,20 @@ from uuid import UUID
 
 from booking.service import BookingService
 
-SEED, SHOWS, FILE = 42, 500, "orders.csv"
-FANS = ["ann", "bob", "cat", "dan", "eve", "fay"]
+SEED, SHOWS, FANS, FILE = 42, 5000, 20_000, "orders.csv"
 
 
 def past_orders(seed: int, shows: int):
     rng = Random(seed)
     for show in range(1, shows + 1):
+        demand = rng.choices([1.0, 0.7, 0.2], weights=[20, 60, 20])[0]  # hits, normal shows, flops
         for section in BookingService.PRICES:
             for first in range(1, BookingService.SEATS_PER_SECTION, 2):  # seats in pairs: 1-2, 3-4...
-                size = rng.choice([0, 1, 2, 2])  # some pairs stay unsold
-                if size:
+                if rng.random() < demand:
+                    size = rng.choices([1, 2], weights=[1, 3])[0]  # most people come in pairs
                     seats = " ".join(f"{section}{first + i}" for i in range(size))
                     order_id = UUID(int=rng.getrandbits(128), version=4).hex
-                    yield f"past-{show}", seats, rng.choice(FANS), order_id
+                    yield f"past-{show}", seats, f"fan{rng.randint(1, FANS)}", order_id
 
 
 if __name__ == "__main__":

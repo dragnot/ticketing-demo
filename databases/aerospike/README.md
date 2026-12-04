@@ -39,22 +39,29 @@ One namespace, `test`, because all the data has the same storage and replication
 - **Safe to run again:** order IDs come from the export, so an order is never counted twice.
 - **Throttled:** 8 workers. Use fewer to protect live buyers.
 
-**Result:** 5,983 orders in about 1 second. I also killed it partway and ran it again: every show's revenue was correct.
+**Result:** 52,043 orders (90,969 seats) in about 8 seconds. I also killed it partway and ran it again: every show's revenue was correct.
 
 **Limit:** running it again after a refund would bring the refunded order back.
 
 ## Stress test
-**Plan:** send buyers at a fixed rate, timed from when each was due, so waiting in line counts. Then check for double sales.
+**Method:** send buyers at a fixed rate. Each one holds a seat and buys it, timed from when that buyer was due, so waiting in line counts. Then compare sales, sold seats and revenue.
 
-**Result** (one node in Docker on a laptop, 500 buyers per second for 10 seconds):
+| Metric | Target |
+|---|---|
+| Rate | 500 buyers per second |
+| p99 time to hold and buy | Under 50ms |
+| Errors | 0 |
+| Seats sold twice | 0 |
 
-| Run | Sold | Taken | Errors | p50 | p99 | p99.9 |
-|---|---|---|---|---|---|---|
-| 200 shows | 3,513 | 1,487 | 0 | 4.1ms | 24.9ms | 92.5ms |
-| 1 show | 32 | 4,968 | 0 | 3.7ms | 6.9ms | 41.6ms |
-| 200 shows, during a backfill | 3,513 | 1,487 | 0 | 4.0ms | 101.9ms | 150.2ms |
+**Result** (one node in Docker on a laptop, 10 seconds per run, middle value of 5 runs):
 
-No seat was sold twice, and revenue matched the sold seats every time. The times include Python, so they are not Aerospike's limit.
+| Run | p50 | p99 | p99.9 | p99 target met |
+|---|---|---|---|---|
+| Normal day, 200 shows | 4.1ms | 14.7ms | 52.2ms | 5 of 5 |
+| On-sale rush, 1 show | 3.7ms | 10.4ms | 32.8ms | 5 of 5 |
+| 200 shows, during a backfill | 2.3ms | 11.5ms | 46.3ms | 4 of 5 (one run hit 86.8ms) |
+
+Every run kept up with 500 buyers per second, with no errors and no seat sold twice. Buyers who were told "taken" are included in the times. The times also include Python, so they are not Aerospike's limit.
 
 **With more time:** a three-node cluster, `asbench` from a separate machine, and higher rates until it breaks.
 
