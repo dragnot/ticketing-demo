@@ -3,7 +3,8 @@
 Aerospike terms: namespace = database, set = table, record = row, bin = column.
 """
 from contextlib import suppress
-from uuid import uuid4
+from time import time_ns
+from uuid import UUID, uuid4
 
 from aerospike_sdk import AerospikeError, DataSet
 from aerospike_sdk.exceptions import FilteredOutError, KeyBusyError, RecordExistsError, RecordNotFoundError
@@ -115,8 +116,15 @@ class AerospikeSeatRepository(SeatRepository):
 
 
 class AerospikeEventRepository(EventRepository):
-    """One record per show: revenue (integer), orders (map) and recent sales (list)."""
+    """The totals of a show, in one or more records.
 
+    revenue = integer, orders = map of order ID to seats, recent = list of [time, order ID].
+    """
+
+    # How many records share one show's totals. 1 suits a small show. A 50,000-seat
+    # stadium needs about 64, or one record gets too busy and too big.
+    # Reload the data after changing it.
+    RECORDS_PER_SHOW = 1
     RECENT_LIMIT = 10
 
     def __init__(self, session: Session):
@@ -125,18 +133,17 @@ class AerospikeEventRepository(EventRepository):
 
     def create(self, show: str) -> None:
         """Start a show at zero, or reset it. upsert = create or overwrite."""
-        bins = {"revenue": 0, "orders": {}, "recent": []}
-        self._session.upsert(self._events.id(show)).put(bins).execute()
+        run(self._session.upsert(self._keys(show)).put({"revenue": 0, "orders": {}, "recent": []}))
 
     def exists(self, show: str) -> bool:
-        return any(row.is_ok for row in self._session.query(self._events.id(show)).execute())
+        return any(row.is_ok for row in self._session.query(*self._keys(show)).execute())
 
     def add_order(self, order: Hold, total: int) -> None:
         """One atomic command. The filter skips an order that's already counted."""
         (self._session.update(self._key(order))
             .bin("revenue").add(total)                                       # integer: add
             .bin("orders").on_map_key(order.hold_id).set_to(order.label)     # map: add the order
-            .bin("recent").list_append(order.label)                          # list: add to the end
+            .bin("recent").list_append([time_ns(), order.hold_id])           # list: add [time, order ID]
             .bin("recent").list_trim(-self.RECENT_LIMIT, self.RECENT_LIMIT)  # list: keep the last 10
             .where(f"not($.orders.'{order.hold_id}'.exists())")
             .execute())
@@ -146,14 +153,23 @@ class AerospikeEventRepository(EventRepository):
         (self._session.update(self._key(order))
             .bin("revenue").add(-total)
             .bin("orders").on_map_key(order.hold_id).remove()
-            .bin("recent").on_list_value(order.label).remove()
             .where(f"$.orders.'{order.hold_id}' == '{order.label}'")
             .execute())
 
     def stats(self, show: str) -> EventStats:
-        row = self._session.query(self._events.id(show)).execute().first_or_raise()
-        bins = row.record_or_raise().bins
-        return EventStats(bins["revenue"], bins["orders"], bins["recent"])
+        """Read all the show's records in one batch and add them up."""
+        records = [row.record_or_raise().bins for row in self._session.query(*self._keys(show)).execute()]
+        orders = {order_id: seats for bins in records for order_id, seats in bins["orders"].items()}
+        recent = sorted(sale for bins in records for sale in bins["recent"])
+        return EventStats(
+            revenue=sum(bins["revenue"] for bins in records),
+            orders=orders,
+            # the list has order IDs: look up their seats, and leave out refunded orders
+            recent=[orders[order_id] for _, order_id in recent if order_id in orders][-self.RECENT_LIMIT:])
+
+    def _keys(self, show: str):
+        return [self._events.id(f"{show}:{number}") for number in range(self.RECORDS_PER_SHOW)]
 
     def _key(self, order: Hold):
-        return self._events.id(order.seat_ids[0].show)
+        """The order ID picks the record, so a retry always lands on the same one."""
+        return self._keys(order.seat_ids[0].show)[UUID(order.hold_id).int % self.RECORDS_PER_SHOW]

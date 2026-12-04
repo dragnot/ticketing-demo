@@ -26,7 +26,7 @@ def booking(session):
     service = BookingService(AerospikeSeatRepository(session), AerospikeEventRepository(session), show)
     yield service
     service.reset()
-    session.delete(service._events._events.id(service.show)).execute()
+    session.delete(service._events._keys(service.show)).execute()
 
 
 def status(booking, label):
@@ -121,3 +121,17 @@ def test_a_backfill_can_run_twice_and_never_overwrites_a_live_seat(booking):
         assert not booking.import_order(["A3", "A4"], "old", clash)
     assert booking.stats().revenue == 180 + 280
     assert status(booking, "A4") == SeatStatus.FREE
+
+
+def test_totals_are_right_when_a_show_uses_many_records(booking):
+    booking._events.RECORDS_PER_SHOW = 64
+    booking.reset()
+    orders = [([f"{section}{n}"], "ann", booking.hold([f"{section}{n}"], "ann").hold_id)
+              for section in "ABCD" for n in range(1, 9)]
+    for order in orders * 2:  # the repeats must not count
+        booking.buy(*order)
+    assert booking.stats().revenue == 8 * (180 + 140 + 95 + 65)
+    assert booking.stats().recent == [labels[0] for labels, *_ in orders[-10:]]  # in order of sale
+    for order in orders * 2:
+        booking.refund(*order)
+    assert booking.stats().revenue == 0 and booking.stats().orders == {}

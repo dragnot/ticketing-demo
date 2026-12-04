@@ -6,9 +6,39 @@ One namespace, `test`, because all the data has the same storage and replication
 | Set | Key | Bins | Why |
 |---|---|---|---|
 | `seats` | `show1:A:3` | `status`, `user`, `hold_id` | One record per seat, so buyers of different seats never wait for each other. A free seat has no record. |
-| `events` | `show1` | `revenue` (integer), `orders` (map), `recent` (list, last 10) | Everything that changes with a sale is in one record, so one atomic command updates it all. |
+| `events` | `show1:0` | `revenue` (integer), `orders` (map), `recent` (list, last 10) | Everything that changes with a sale is in one record, so one atomic command updates it all. A big show splits its orders over several records. |
 
-**No secondary indexes:** the app always knows the keys. The seat map is one batch read of 32 keys.
+What's stored after Ann buys A4 and A5 for $360:
+```
+seats   show1:A:4   status: "sold"   user: "Ann"   hold_id: "8c6b..."
+seats   show1:A:5   status: "sold"   user: "Ann"   hold_id: "8c6b..."
+events  show1:0     revenue: 360   orders: {"8c6b...": "A4 A5"}   recent: [[<time>, "8c6b..."]]
+```
+`hold_id` becomes the order ID, which links the seats to the sale.
+
+### Access patterns
+The model starts from how the app reads and writes. Every key can be worked out from the request, so there are **no secondary indexes**.
+
+| The app needs to | How | Why it scales |
+|---|---|---|
+| **Hold or buy a seat** | Write 1 or 2 seat records by key | Each seat has its own key, so buyers of different seats never wait for each other |
+| **Show the seat map** | Read the seats in one batch | 32 keys here. A stadium would read one section at a time. |
+| **Count a sale** | Update 1 event record. The order ID picks which. | More records per show means fewer sales on each |
+| **Show the totals** | Read the show's event records in one batch and add them up | 1 record here, 64 for a stadium |
+
+**Not supported yet:** "show all of Ann's orders". That needs a `fans` set with one record per fan, not a scan.
+
+### Record size
+Aerospike suggests 1 to 128 KiB per record.
+- **Seats are smaller, on purpose** (128 bytes). Each one needs its own expiry and its own buyers. The price is 64 bytes of index each: 64 MB per million held or sold seats, per copy.
+- **Event records grow with sales.** A 50,000-seat show has about 29,000 orders, or about 1.3 MB: over the 1 MiB default limit, and every sale would rewrite it. With `RECORDS_PER_SHOW = 64` each record is about 20 KB.
+
+**Tested:** 32 workers counting 29,000 sales for one show, as fast as they could.
+
+| Event records | Result |
+|---|---|
+| 64 | All 29,000 counted |
+| 1 | Thousands failed: timeouts, `KEY_BUSY`, and the record reached 1 MiB |
 
 ## How a booking works
 | Step | Command | What protects it |
@@ -32,6 +62,8 @@ One namespace, `test`, because all the data has the same storage and replication
 | Timeout on a hold | The write may have worked, so read the seats back and compare `hold_id`. |
 | `KEY_BUSY` on a hold | Too many buyers on one seat: answer "taken". |
 | Any other database error | Answer "try again". Buy and refund are safe to repeat. |
+
+**Tested:** with Aerospike frozen, a hold got "try again" after 1.5 seconds (1s for the write, 0.5s to read the seats back). It worked again as soon as Aerospike was back.
 
 ## Backfill
 **Plan:** export the old orders, load them while the app is live, run it again to catch anything missed, then compare totals.
@@ -67,5 +99,6 @@ Every run kept up with 500 buyers per second, with no errors and no seat sold tw
 
 ## Known limits
 - **Two updates per sale:** the seats, then the event. If the second fails, the buyer can safely press buy again. Enterprise transactions would join them.
-- **One event record per show:** a very busy show could hit `KEY_BUSY` there, and the `orders` map grows with sales. Split it by section.
+- **One setting for every show:** `RECORDS_PER_SHOW` applies to all shows, and changing it means reloading the data. A real system would store it per show.
+- **Partly created show:** with many event records, if creating a show fails halfway, the app still treats it as ready and some sales aren't counted. Reset the show to fix it. This can't happen with one record.
 - **Network split:** Community Edition could double-book. Enterprise strong consistency prevents that.

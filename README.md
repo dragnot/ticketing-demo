@@ -8,7 +8,7 @@ Two fans want the same concert seats. Only one can get them, nobody is charged t
 
 | Asked for | What we built | See it |
 |---|---|---|
-| **Data model**, with reasons | Two sets: one record per seat, one per show. No secondary indexes. | [Data model](databases/aerospike/README.md#data-model) |
+| **Data model**, with reasons | Two sets: one record per seat, and one or more per show. Built around four access patterns, with no secondary indexes. | [Data model](databases/aerospike/README.md#data-model) |
 | **SDK code**, with policies explained | Aerospike Developer SDK for Python: batch reads and writes, TTLs, filters, maps and lists | [`repository.py`](databases/aerospike/repository.py), [policies](databases/aerospike/README.md#policies) |
 | **Main flow**, with errors, timeouts and retries | Hold, buy, cancel and refund. Each is safe when a reply is lost. | [How a booking works](databases/aerospike/README.md#how-a-booking-works), [tests](tests/test_aerospike.py) |
 | **Synthetic data**, repeatable | 52,043 past orders over 5,000 shows: hits, normal shows and flops. Same seed, same file. | `python -m scripts.generate_orders` |
@@ -46,7 +46,7 @@ Open http://localhost:8000 and try this:
 
 ## 4. Run the tests
 ```bash
-pytest -v                       # 9 tests against the real database
+pytest -v                       # 10 tests against the real database
 python -m scripts.stress 200    # normal day: buyers spread over 200 shows
 python -m scripts.stress 1      # on-sale rush: everyone wants the same 32 seats
 ```
